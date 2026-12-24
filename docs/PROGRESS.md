@@ -30,5 +30,12 @@
 - `job.v1` uses `status` enum `open|claimed|done|failed`; `open` requires `claim: null`, `claimed` requires a claim object. Optional `error` supports §10 failed jobs. Optional input `name` is allowed to support `fetch_input(job, "narration")` in §8.2. `prompt` and `story` are nullable.
 - `result.v1` allows `output` as object or array (e.g. `radar_item[]`); review/rejection state is not stored in result yet because §7.3 defines no field for it.
 - Only the 4 requested schemas exist. JSON files for series, sources, review, radar, scripts, analytics, ledger, etc. currently have no schema and will fail CI if added until their schemas are created.
-- Remotes were not created/pushed; GitHub repo creation and adding the remote remain manual.
 - No tokens or paid services used.
+
+## 2026-12-25 — Private storage setup
+
+- Created private GitHub repos and pushed initial commits:
+  - `github.com/Rohan-rohan-303/nepatrix-studio` (`main`)
+  - `github.com/Rohan-rohan-303/nepatrix-data` (`main`, CI `validate-json` passed)
+- Created private HF dataset `rohandhakal/nepatrix-media` with initial `README.md` dataset card.
+- Local secrets file `~/Nepatrix/.env` created with `GITHUB_TOKEN` and `HF_TOKEN` (never committed).
