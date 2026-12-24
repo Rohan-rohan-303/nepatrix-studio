@@ -1,4 +1,8 @@
 import type {
+  Job,
+  JobCreateInput,
+  JobDetail,
+  JobResult,
   ScriptCreateInput,
   ScriptDiff,
   ScriptVersion,
@@ -175,3 +179,60 @@ export const storageAction = (
 
 export const syncNow = () =>
   request<Record<string, unknown>>('/api/sync', { method: 'POST' });
+
+export const getJobs = (filters?: { state?: string; type?: string; story?: string }) => {
+  const params = new URLSearchParams();
+  if (filters?.state) params.set('state', filters.state);
+  if (filters?.type) params.set('type', filters.type);
+  if (filters?.story) params.set('story', filters.story);
+  const qs = params.toString();
+  return request<Job[]>(qs ? `/api/jobs?${qs}` : '/api/jobs');
+};
+
+export const getJob = (jobId: string) =>
+  request<JobDetail>(`/api/jobs/${enc(jobId)}`);
+
+export const createJob = (input: JobCreateInput) =>
+  request<Job>('/api/jobs', {
+    method: 'POST',
+    body: JSON.stringify(input)
+  });
+
+export const reopenJob = (jobId: string, reason?: string) =>
+  request<Job>(`/api/jobs/${enc(jobId)}/reopen`, {
+    method: 'POST',
+    body: JSON.stringify(reason ? { reason } : {})
+  });
+
+export const getContextPack = (jobId: string) =>
+  request<string>(`/api/jobs/${enc(jobId)}/context-pack`);
+
+export const importJobResult = (
+  jobId: string,
+  payload: { text: string; model: string; runner?: string; notes?: string }
+) =>
+  request<{ job: Job; result: JobResult; schema_valid: boolean }>(
+    `/api/jobs/${enc(jobId)}/import-result`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }
+  );
+
+export const acceptResult = (jobId: string, output?: unknown) =>
+  request<{ result: JobResult; accepted_path: string | null }>(
+    `/api/results/${enc(jobId)}/accept`,
+    {
+      method: 'POST',
+      body: JSON.stringify(output !== undefined ? { output } : {})
+    }
+  );
+
+export const rejectResult = (jobId: string, reason: string, reopen = false) =>
+  request<{ result: JobResult; job: Job | null }>(
+    `/api/results/${enc(jobId)}/reject`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ reason, reopen })
+    }
+  );

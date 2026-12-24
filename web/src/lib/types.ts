@@ -143,3 +143,68 @@ export interface StorageStatus {
 }
 
 export type StorageAction = 'push' | 'pull' | 'offload' | 'pin' | 'unpin' | 'lock' | 'unlock';
+
+export type JobState = 'open' | 'claimed' | 'done' | 'failed';
+
+export interface JobInput {
+  kind: 'text' | 'blob';
+  ref: string;
+  name?: string;
+  path?: string;
+}
+
+export interface JobClaim {
+  runner: string;
+  at: string;
+}
+
+export interface Job {
+  id: string;
+  schema: 'job.v1';
+  type: string;
+  story: string | null;
+  inputs: JobInput[];
+  prompt: string | null;
+  params: Record<string, unknown>;
+  output_schema: string;
+  constraints: Record<string, unknown>;
+  created_at: string;
+  status: JobState;
+  claim: JobClaim | null;
+  error?: string | null;
+}
+
+export interface JobResultReview {
+  status: 'accepted' | 'rejected' | 'rejected:schema';
+  reason?: string | null;
+  errors?: string[];
+  reviewed_at: string;
+  accepted_path?: string | null;
+}
+
+export interface JobResult {
+  job_id: string;
+  schema: 'result.v1';
+  runner: string;
+  model: string;
+  produced_at: string;
+  output: unknown;
+  artifacts: { sha256: string; path: string; ai_generated: boolean }[];
+  cost: { npr: number };
+  notes?: string | null;
+  review?: JobResultReview;
+}
+
+export interface JobDetail {
+  job: Job;
+  result: JobResult | null;
+  diff: ScriptDiff | null;
+}
+
+export interface JobCreateInput {
+  type: string;
+  story?: string | null;
+  prompt?: string | null;
+  params?: Record<string, unknown>;
+  output_schema?: string | null;
+}

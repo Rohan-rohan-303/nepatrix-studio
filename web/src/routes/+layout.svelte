@@ -63,6 +63,12 @@
         >
           Board
         </a>
+        <a
+          class="rounded-lg px-2.5 py-1.5 font-semibold text-nep-muted hover:bg-nep-panel2 hover:text-nep-text"
+          href="/jobs"
+        >
+          Jobs
+        </a>
       </nav>
       <div class="ml-auto flex items-center gap-3 text-xs text-nep-muted">
         <span

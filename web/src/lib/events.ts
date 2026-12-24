@@ -6,6 +6,14 @@ export const SSE_EVENT_TYPES = [
   'story.script_created',
   'story.sources_updated',
   'story.facts_updated',
+  'job.created',
+  'job.claimed',
+  'job.submitted',
+  'job.failed',
+  'job.reopened',
+  'result.imported',
+  'result.accepted',
+  'result.rejected',
   'storage.push',
   'storage.pull',
   'storage.offload',
@@ -33,6 +41,24 @@ export function describeEvent(type: string, data: Record<string, unknown>): stri
       return `Sources updated for ${String(data.slug ?? '')}`;
     case 'story.facts_updated':
       return `Facts updated for ${String(data.slug ?? '')}`;
+    case 'job.created':
+      return `Job created: ${String(data.type ?? '')} (${String(data.id ?? '')})`;
+    case 'job.claimed':
+      return `Job claimed by ${String(data.runner ?? 'runner')}`;
+    case 'job.submitted':
+      return `Result submitted for ${String(data.id ?? '')}`;
+    case 'job.failed':
+      return `Job failed: ${String(data.id ?? '')}`;
+    case 'job.reopened':
+      return `Job reopened: ${String(data.id ?? '')}`;
+    case 'result.imported':
+      return data.schema_valid === false
+        ? `Result imported with schema errors (${String(data.job_id ?? '')})`
+        : `Result imported (${String(data.job_id ?? '')})`;
+    case 'result.accepted':
+      return `Result accepted (${String(data.job_id ?? '')})`;
+    case 'result.rejected':
+      return `Result rejected (${String(data.job_id ?? '')})`;
     case 'sync.completed':
       return `Sync completed (${String(data.entries ?? 0)} assets, ${String(data.results ?? 0)} results)`;
     case 'sync.failed':

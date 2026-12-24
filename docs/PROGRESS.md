@@ -215,3 +215,30 @@
 - The Kaggle notebook uses a placeholder transcription function (`run_whisper_placeholder`) so no GPU model download or paid call is executed automatically; swap in `faster-whisper` / `whisper-large-v3` when running on Kaggle GPU.
 - Live Kaggle/HF execution was not run in this environment; HF download/upload paths were tested against `FakeHF`.
 - No paid services, model calls, publishing, or token commits.
+
+
+## 2026-12-25 — T2.1 UI: SvelteKit Jobs & Results review page
+
+**Built**
+- `web/src/lib/types.ts`: added `JobState`, `JobInput`, `JobClaim`, `Job`, `JobResultReview`, `JobResult`, `JobDetail`, and `JobCreateInput`.
+- `web/src/lib/events.ts`: added SSE event types and toast descriptions for `job.created`, `job.claimed`, `job.submitted`, `job.failed`, `job.reopened`, `result.imported`, `result.accepted`, and `result.rejected`.
+- `web/src/lib/api.ts`: added `getJobs`, `getJob`, `createJob`, `reopenJob`, `getContextPack`, `importJobResult`, `acceptResult`, and `rejectResult`.
+- `web/src/lib/format.ts`: added `formatDateTime`.
+- `web/src/routes/+layout.svelte`: added `Jobs` link to main navigation.
+- `web/src/lib/components/JobsView.svelte` + `web/src/routes/jobs/+page.{ts,svelte}`:
+  - State filter tabs (`All`, `Open`, `Claimed`, `Done`, `Failed`) and job-type dropdown filter.
+  - New job modal (type, optional story, optional output schema override, params JSON).
+  - Job detail panel with `Export context pack` markdown viewer + clipboard copy, `Reopen` action, and `Import chat result` form (shows `rejected:schema` errors clearly).
+  - Result review panel reusing `ScriptDiff.svelte`, showing review status badge, runner/model/cost metadata, schema validation errors, saved `accepted_path`, `Accept`, `Edit then accept` JSON editor, and `Reject` with reason + optional reopen checkbox.
+- `web/src/lib/components/JobsView.test.ts`: 4 Vitest component tests covering state filtering, context-pack export + result import, diff display + reject-with-reopen + accept, and new job modal creation.
+
+**Tests**
+- `web`: `npm run check` → `0 errors and 0 warnings`.
+- `web`: `npm test` → `12 passed (12)` files, `57 passed (57)` tests (`22.29s`).
+- `web`: `npm run build` → succeeded.
+
+**Decisions / limitations**
+- T3.1 (`studio_demo/cut.py` port) was deferred because neither `studio_demo/cut.py` nor its `AGENTS.md` ticket exists in the workspace, parent folder, or `~/Nepatrix` (and `ffmpeg`/`ffprobe` are not installed).
+- No keyboard shortcuts (`a`/`r`/`e`) wired on the Jobs review page yet.
+- Unverified-claim highlighting in results (§7.4 step 5) is not yet implemented.
+- No paid services, model calls, publishing, or token commits.

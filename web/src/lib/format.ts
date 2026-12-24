@@ -27,3 +27,9 @@ export function formatDuration(seconds: number): string {
   const rest = Math.round(value % 60);
   return `${minutes}m ${rest}s`;
 }
+
+export function formatDateTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return date.toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
+}
