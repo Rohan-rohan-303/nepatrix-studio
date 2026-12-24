@@ -243,6 +243,85 @@ def _story_values(story: dict[str, Any], file_path: str) -> tuple[Any, ...]:
     )
 
 
+JOB_COLUMNS = (
+    "id, type, story, status, prompt, output_schema, "
+    "params_json, inputs_json, constraints_json, "
+    "runner, claimed_at, error, created_at, file_path"
+)
+
+JOB_UPSERT_SQL = f"""
+INSERT INTO jobs ({JOB_COLUMNS})
+VALUES ({', '.join(['?'] * 14)})
+ON CONFLICT(id) DO UPDATE SET
+    type = excluded.type,
+    story = excluded.story,
+    status = excluded.status,
+    prompt = excluded.prompt,
+    output_schema = excluded.output_schema,
+    params_json = excluded.params_json,
+    inputs_json = excluded.inputs_json,
+    constraints_json = excluded.constraints_json,
+    runner = excluded.runner,
+    claimed_at = excluded.claimed_at,
+    error = excluded.error,
+    created_at = excluded.created_at,
+    file_path = excluded.file_path
+"""
+
+RESULT_COLUMNS = (
+    "job_id, runner, model, produced_at, cost_npr, "
+    "output_json, artifacts_json, notes, file_path"
+)
+
+RESULT_UPSERT_SQL = f"""
+INSERT INTO results ({RESULT_COLUMNS})
+VALUES ({', '.join(['?'] * 9)})
+ON CONFLICT(job_id) DO UPDATE SET
+    runner = excluded.runner,
+    model = excluded.model,
+    produced_at = excluded.produced_at,
+    cost_npr = excluded.cost_npr,
+    output_json = excluded.output_json,
+    artifacts_json = excluded.artifacts_json,
+    notes = excluded.notes,
+    file_path = excluded.file_path
+"""
+
+
+def _job_values(job: dict[str, Any], file_path: str) -> tuple[Any, ...]:
+    claim = job.get("claim") or {}
+    return (
+        job["id"],
+        job["type"],
+        job.get("story"),
+        job["status"],
+        job.get("prompt"),
+        job["output_schema"],
+        json.dumps(job["params"], ensure_ascii=False),
+        json.dumps(job["inputs"], ensure_ascii=False),
+        json.dumps(job["constraints"], ensure_ascii=False),
+        claim.get("runner") if isinstance(claim, dict) else None,
+        claim.get("at") if isinstance(claim, dict) else None,
+        job.get("error"),
+        job["created_at"],
+        file_path,
+    )
+
+
+def _result_values(result: dict[str, Any], file_path: str) -> tuple[Any, ...]:
+    return (
+        result["job_id"],
+        result["runner"],
+        result["model"],
+        result["produced_at"],
+        float(result["cost"]["npr"]),
+        json.dumps(result["output"], ensure_ascii=False),
+        json.dumps(result["artifacts"], ensure_ascii=False),
+        result.get("notes"),
+        file_path,
+    )
+
+
 def _insert_assets(conn: sqlite3.Connection, data_dir: Path) -> int:
     manifest_dir = Path(data_dir) / "manifest"
     if not manifest_dir.is_dir():
@@ -285,32 +364,7 @@ def _insert_jobs(conn: sqlite3.Connection, data_dir: Path) -> int:
     for path in sorted(jobs_dir.glob("*/*.json")):
         rel_path = path.relative_to(data_dir).as_posix()
         job = _read_document(path, rel_path, data_dir, "job.v1.json")
-        claim = job.get("claim") or {}
-        conn.execute(
-            """
-            INSERT INTO jobs (
-                id, type, story, status, prompt, output_schema,
-                params_json, inputs_json, constraints_json,
-                runner, claimed_at, error, created_at, file_path
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                job["id"],
-                job["type"],
-                job.get("story"),
-                job["status"],
-                job.get("prompt"),
-                job["output_schema"],
-                json.dumps(job["params"], ensure_ascii=False),
-                json.dumps(job["inputs"], ensure_ascii=False),
-                json.dumps(job["constraints"], ensure_ascii=False),
-                claim.get("runner") if isinstance(claim, dict) else None,
-                claim.get("at") if isinstance(claim, dict) else None,
-                job.get("error"),
-                job["created_at"],
-                rel_path,
-            ),
-        )
+        conn.execute(JOB_UPSERT_SQL, _job_values(job, rel_path))
         count += 1
     return count
 
@@ -323,25 +377,7 @@ def _insert_results(conn: sqlite3.Connection, data_dir: Path) -> int:
     for path in sorted(results_dir.glob("*.json")):
         rel_path = path.relative_to(data_dir).as_posix()
         result = _read_document(path, rel_path, data_dir, "result.v1.json")
-        conn.execute(
-            """
-            INSERT INTO results (
-                job_id, runner, model, produced_at, cost_npr,
-                output_json, artifacts_json, notes, file_path
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                result["job_id"],
-                result["runner"],
-                result["model"],
-                result["produced_at"],
-                float(result["cost"]["npr"]),
-                json.dumps(result["output"], ensure_ascii=False),
-                json.dumps(result["artifacts"], ensure_ascii=False),
-                result.get("notes"),
-                rel_path,
-            ),
-        )
+        conn.execute(RESULT_UPSERT_SQL, _result_values(result, rel_path))
         count += 1
     return count
 
@@ -495,6 +531,58 @@ def update_story_if_indexed(config: Config, story: dict[str, Any]) -> bool:
             return False
         file_path = f"stories/{story['slug']}/story.json"
         conn.execute(STORY_UPSERT_SQL, _story_values(story, file_path))
+        conn.commit()
+        return True
+    except sqlite3.Error:
+        return False
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def update_job_if_indexed(
+    config: Config, job: dict[str, Any], file_path: str | None = None
+) -> bool:
+    """Upsert one job row when a valid index already exists."""
+    path = index_path(config)
+    if not path.is_file():
+        return False
+    rel_path = file_path or f"jobs/{job['status']}/{job['id']}.json"
+    conn: sqlite3.Connection | None = None
+    try:
+        conn = _connect(path)
+        meta_row = conn.execute(
+            "SELECT value FROM meta WHERE key = 'schema_version'"
+        ).fetchone()
+        if meta_row is None or meta_row["value"] != str(INDEX_SCHEMA_VERSION):
+            return False
+        conn.execute(JOB_UPSERT_SQL, _job_values(job, rel_path))
+        conn.commit()
+        return True
+    except sqlite3.Error:
+        return False
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def update_result_if_indexed(
+    config: Config, result: dict[str, Any], file_path: str | None = None
+) -> bool:
+    """Upsert one result row when a valid index already exists."""
+    path = index_path(config)
+    if not path.is_file():
+        return False
+    rel_path = file_path or f"results/{result['job_id']}.json"
+    conn: sqlite3.Connection | None = None
+    try:
+        conn = _connect(path)
+        meta_row = conn.execute(
+            "SELECT value FROM meta WHERE key = 'schema_version'"
+        ).fetchone()
+        if meta_row is None or meta_row["value"] != str(INDEX_SCHEMA_VERSION):
+            return False
+        conn.execute(RESULT_UPSERT_SQL, _result_values(result, rel_path))
         conn.commit()
         return True
     except sqlite3.Error:

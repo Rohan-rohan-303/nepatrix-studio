@@ -36,6 +36,13 @@ class GitRepo:
     def is_repo(self) -> bool:
         return (self.path / ".git").exists()
 
+    def has_remote(self, name: str = "origin") -> bool:
+        proc = self._run("remote", "get-url", name, check=False)
+        return proc.returncode == 0 and bool((proc.stdout or "").strip())
+
+    def reset_hard(self, ref: str = "HEAD~1") -> None:
+        self._run("reset", "--hard", ref, check=False)
+
     def pull_rebase(self) -> str:
         proc = self._run("pull", "--rebase", check=False)
         if proc.returncode == 0:

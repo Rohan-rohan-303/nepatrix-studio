@@ -157,3 +157,39 @@
 - UI uses the Mukta / Noto Sans Devanagari font stack, loaded from Google Fonts in `app.html` with system fallback if offline.
 - `ffmpeg`/`ffprobe` remain unavailable, so media metadata is still null until installed.
 - No paid services, model calls, publishing, or token commits.
+
+
+## 2026-12-25 — T2.1 Jobs: create, claim/submit via git, context packs, review
+
+**Built**
+- `nepatrix-data`:
+  - Extended `schemas/result.v1.json` with optional `review` object (`status`: `accepted|rejected|rejected:schema`, `reason`, `errors`, `reviewed_at`, `accepted_path`) and updated validator tests. Mirrored schema into Studio's `tests/fixtures/schemas/result.v1.json`.
+- Studio index & git helpers:
+  - `studio/core/index.py`: added `JOB_UPSERT_SQL`, `RESULT_UPSERT_SQL`, `update_job_if_indexed`, and `update_result_if_indexed`.
+  - `studio/sync/git.py`: added `has_remote` and `reset_hard` helpers used by optimistic claim locking.
+- Jobs module (`studio/jobs/`):
+  - `errors.py`: domain errors mapped to HTTP status codes (400/404/409/422/502) and `confidential` code.
+  - `repository.py`: job/result path helpers, schema validation, listing, and atomic `persist_job` with index updates and optional git commit/push.
+  - `create.py`: `create_job` with story lookup, auto-derived inputs (`facts.md`, `sources.json`, `series/<id>.json`), manifest validation, and batched HF push of blob inputs before writing the open job (failed uploads never create an open job).
+  - `lifecycle.py`: `claim_job` (git mv + commit + push with optimistic-lock rollback & pull on rejection), `submit_job` (output schema validation + `results/<id>.json` + move to `jobs/done/`), `fail_job`, `reopen_job`, and `release_stale_claims`.
+  - `context_pack.py`: `render_context_pack` (§8.3 markdown block), `extract_json_from_text` (raw, fenced, or prose-embedded JSON), and `import_result_text` (records `runner: "chat:<model>"`, marks schema-invalid outputs `review.status = "rejected:schema"` with errors).
+  - `review.py`: `load_result`, `compute_result_diff` (uses `diff_scripts` against latest `script.vN.json` for script jobs, JSON unified diff otherwise), `accept_result` (supports edit-then-accept, writes next immutable `script.vN.json` with `based_on: <job_id>`), and `reject_result` (required reason, optional reopen).
+- FastAPI router (`studio/api/routers/jobs.py`, registered in `studio/api/app.py`, models in `studio/api/schemas.py`):
+  - `GET/POST /api/jobs`, `GET /api/jobs/{job_id}`, `POST /api/jobs/{job_id}/{claim,submit,fail,reopen}`
+  - `GET /api/jobs/{job_id}/context-pack`, `POST /api/jobs/{job_id}/import-result`
+  - `GET /api/results/{job_id}`, `GET /api/results/{job_id}/diff`, `POST /api/results/{job_id}/{accept,reject}`
+  - SSE events: `job.created`, `job.claimed`, `job.submitted`, `job.failed`, `job.reopened`, `result.imported`, `result.accepted`, `result.rejected`.
+- Tests: `tests/test_jobs.py` (7 tests, including real bare-remote two-runner git claim race) and `tests/test_api_jobs.py` (2 tests).
+
+**Tests**
+- `nepatrix-data`: `python -m pytest -q` → `69 passed in 0.70s`; `python scripts/validate_json.py` → `All mapped JSON files validated successfully.`
+- `nepatrix-studio`: `python -m pytest -q` → `123 passed in 124.91s` (local Python 3.12.1).
+- The two-runner git claim race test caught and fixed a bug where `_rollback_move` ran unconditionally after a successful `pull_rebase()` and reverted the winning runner's claim on disk.
+
+**Decisions / limitations**
+- T2.1 scope covers the backend jobs/results contract, git optimistic locking, context-pack export/import, review/diff, and FastAPI endpoints. The SvelteKit Jobs & Results review UI pages are not yet built.
+- `confidential` error class is defined in `studio/jobs/errors.py` but automatic confidentiality filtering before export/API dispatch is not yet enforced.
+- `accept_result` currently auto-writes versioned files for `script.v1.json` jobs only; other job output schemas (`shotlist.v1`, `transcript.v1`, `edit_plan.v1`, etc.) record `review.status = "accepted"` with `accepted_path: null` until their schemas/handlers exist.
+- Unverified factual claim tagging in results (§7.4 step 5) is not implemented yet.
+- `ffmpeg`/`ffprobe` remain unavailable on this machine, so media metadata fields stay `null`.
+- No paid services, model calls, publishing, or token commits.

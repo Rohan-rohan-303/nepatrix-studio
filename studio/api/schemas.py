@@ -77,3 +77,67 @@ class SourcesUpdate(APIModel):
 
 class FactsUpdate(APIModel):
     facts: str
+
+
+class JobInputIn(APIModel):
+    kind: Literal["text", "blob"]
+    ref: str = Field(..., min_length=1)
+    name: str | None = Field(None, min_length=1)
+    path: str | None = Field(None, min_length=1)
+
+
+class JobCreate(APIModel):
+    type: str = Field(..., min_length=1)
+    story: str | None = None
+    inputs: list[JobInputIn] | None = None
+    prompt: str | None = None
+    params: dict[str, Any] = Field(default_factory=dict)
+    output_schema: str | None = None
+    constraints: dict[str, Any] | None = None
+
+
+class JobClaimRequest(APIModel):
+    runner: str = Field(..., min_length=1)
+    push: bool = True
+
+
+class JobSubmitArtifactIn(APIModel):
+    sha256: str = Field(..., pattern=r"^[a-f0-9]{64}$")
+    path: str = Field(..., min_length=1)
+    ai_generated: bool = False
+
+
+class JobSubmitRequest(APIModel):
+    runner: str = Field(..., min_length=1)
+    model: str = Field(..., min_length=1)
+    output: Any
+    artifacts: list[JobSubmitArtifactIn] = Field(default_factory=list)
+    cost_npr: float = Field(0.0, ge=0)
+    notes: str | None = None
+    push: bool = True
+
+
+class JobFailRequest(APIModel):
+    error: str = Field(..., min_length=1)
+    push: bool = False
+
+
+class JobReopenRequest(APIModel):
+    reason: str | None = None
+    push: bool = False
+
+
+class JobImportResultRequest(APIModel):
+    text: str = Field(..., min_length=1)
+    model: str = Field(..., min_length=1)
+    runner: str | None = None
+    notes: str | None = None
+
+
+class ResultAcceptRequest(APIModel):
+    output: Any = None
+
+
+class ResultRejectRequest(APIModel):
+    reason: str = Field(..., min_length=1)
+    reopen: bool = False

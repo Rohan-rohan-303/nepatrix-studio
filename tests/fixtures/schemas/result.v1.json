@@ -71,6 +71,33 @@
     },
     "notes": {
       "type": ["string", "null"]
+    },
+    "review": {
+      "type": "object",
+      "required": ["status", "reviewed_at"],
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": ["accepted", "rejected", "rejected:schema"]
+        },
+        "reason": {
+          "type": ["string", "null"]
+        },
+        "errors": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "reviewed_at": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "accepted_path": {
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/relative_path" }
+          ]
+        }
+      },
+      "additionalProperties": false
     }
   },
   "additionalProperties": false,
