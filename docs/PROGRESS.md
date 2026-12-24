@@ -119,3 +119,41 @@
 - Additional convenience endpoints `unpin`, `unlock`, and `GET /api/stories/{slug}` were added beyond the §11 list.
 - API server is run directly with `uvicorn studio.api.app:app --host 127.0.0.1 --port 8000`; no Studio SvelteKit UI yet (T1.2).
 - No paid services, model calls, publishing, or token commits.
+
+## 2026-12-25 — T1.2 SvelteKit board, story workspace, storage bar
+
+**Built**
+- `nepatrix-data`: added `schemas/sources.v1.json` and `schemas/script.v1.json`, mapped `stories/<slug>/sources.json` and `stories/<slug>/scripts/script.vN.json` (N ≥ 1) in `scripts/validate_json.py`, and added valid/invalid fixtures and validator tests. Mirrored both schemas into Studio's `tests/fixtures/schemas/`.
+- Studio backend:
+  - `studio/core/scripts.py`: whitespace-token word count, speaking-time estimate (`round(word_count / 2.5, 1)`), version parsing/labels, readable script-lines conversion, and unified/structured diff helpers.
+  - `studio/api/commits.py`: shared local git commit helper for API mutations.
+  - `studio/api/routers/scripts.py`: `GET/POST /api/stories/{slug}/scripts` and `GET /api/stories/{slug}/diff?a=&b=`. POST always creates the next `script.vN.json`, validates against `script.v1.json`, and writes atomically without overwriting prior versions.
+  - `studio/api/routers/sources.py`: `GET/PUT /api/stories/{slug}/sources` and `PUT /api/stories/{slug}/facts`; sources validate against `sources.v1.json`; facts are stored as `facts.md`.
+  - Registered routers in `studio/api/app.py`, added `ScriptCreate`/`BeatIn`/`SourceItem`/`SourcesUpdate`/`FactsUpdate` request models, and published SSE events `story.script_created`, `story.sources_updated`, `story.facts_updated`.
+- SvelteKit frontend (`web/`):
+  - Pinned SvelteKit 2.5.0 / Svelte 4.2.19 / Vite 5.4.11 / Vitest 2.1.8 / Tailwind 3.4.17 / adapter-node 5.2.0. Client-only rendering (`ssr = false`) with relative `/api` calls; Vite dev and preview proxy `/api` to `http://127.0.0.1:8000`.
+  - Shell layout with navigation, SSE subscription (`EventSource`), invalidation on events, and live event toasts.
+  - Board route: all 11 workflow columns, priority ordering, series colours, platform badges, gate badges, per-card accessible move `<select>`, HTML5 drag-and-drop, create-story modal, blocked-move reason banner, and KILLED reason modal with preview.
+  - Story workspace route (`/stories/[slug]`): title/status/series header; storage bar with hot/warm/cold segments and counts, asset list, Pull, Offload confirmation preview, and Pin/Unpin; Overview tab with metadata/gate editing; Sources & Facts tab with add/edit/remove source rows and facts.md editor; Scripts tab with version list, version selector + diff viewer, and editor with beat structure, live word count/duration estimate, and immutable next-version save.
+  - Library modules for typed API calls/error detail formatting, board metadata, formatting, SSE event descriptions, and toast store; route loaders for board and workspace filtering storage entries to the story.
+- CI: added a `web` job to `.github/workflows/tests.yml` (Node 22, `npm ci`, `npm run check`, `npm test`, `npm run build`); ignored `web/node_modules`, `web/.svelte-kit`, and `web/build`.
+
+**Tests**
+- `nepatrix-data`: `python -m pytest -q` → `65 passed` (`0.56s`); `python scripts/validate_json.py` → all mapped JSON validated.
+- Studio Python: `python -m pytest -q` → `114 passed` (`82.07s`; local Python 3.12.1), including new `tests/test_api_scripts_sources.py` (4 tests covering script helpers, version creation/list, diff/validation, sources/facts roundtrip and SSE events).
+- Frontend: `npm test` → `53 passed` across 11 test files; `npm run check` → `0 errors, 0 warnings`; `npm run build` → success.
+- Frontend tests cover API URL/body/error handling, board helpers, route loaders, formatting, SSE descriptions, and component behavior for the board, overview, sources/facts, scripts/diff, and storage bar.
+- End-to-end proxy smoke against a temporary data workspace: FastAPI on `:8000` + Vite dev server on `:5173`; loaded `/board` and `/stories/smoke-story`, created/patched a story, saved scripts v1/v2 and fetched a diff, saved sources/facts and read them back, and read storage status through the `/api` proxy. Temporary workspace was removed afterward; no production data was touched.
+
+**Decisions / limitations**
+- `sources.json` item fields are fixed: `url`, `publisher`, `published_at` (non-empty string or null), `type` (`primary|secondary|discovery`), `verified` (bool), `notes` (string or null); no extra properties. Script fields are fixed: `platform`, `language`, `hook`, `beats[{name,text}]`, `text` (non-empty), `word_count` (int ≥ 0), `est_duration` (number ≥ 0), `based_on` (non-empty string or null); no extra properties.
+- Script word count uses whitespace-token count of `text`; clients may override `word_count`/`est_duration` in the POST request, otherwise computed from text. Empty `based_on` is normalized to null.
+- Diff output lines use kinds `meta`, `add`, `remove`, `equal` over readable script sections (platform, language, hook, beats, text, based_on, word_count, est_duration).
+- Added `GET /api/stories/{slug}/sources`, `PUT /api/stories/{slug}/sources`, and `PUT /api/stories/{slug}/facts` beyond the §11 endpoint list because T1.2's Sources & Facts UI needs read/write access; these use `sources.json` + `facts.md`.
+- Script/source/facts writes are file-first, schema-validated, and locally git-committed, but are not yet added to the SQLite index (`schema_version` remains `1` with the four existing tables). Add them when the index schema grows.
+- Story workspace tabs are limited to T1.2 scope: Overview, Sources & Facts, Scripts. Shot list, Assets, Assembly, Review, Jobs, Notes, and the standalone Script editor / other pages are later tickets.
+- Board columns show story counts but do not enforce WIP limits because the design does not define limit values. KILLED requires a reason; offload shows a confirmation preview. Offloaded assets can be restored with Pull; killed stories can be moved back subject to target gates (no dedicated undo API yet).
+- Client-only UI uses `/api` relative to the same origin. Dev/preview proxies target `127.0.0.1:8000`; a production `npm start` deployment needs a reverse proxy or co-located API since the built Node server has no `/api` proxy.
+- UI uses the Mukta / Noto Sans Devanagari font stack, loaded from Google Fonts in `app.html` with system fallback if offline.
+- `ffmpeg`/`ffprobe` remain unavailable, so media metadata is still null until installed.
+- No paid services, model calls, publishing, or token commits.

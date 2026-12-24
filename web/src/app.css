@@ -1,0 +1,59 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    color-scheme: dark;
+    background: #080d18;
+  }
+
+  body {
+    @apply min-h-screen bg-nep-bg font-sans text-nep-text antialiased;
+  }
+
+  button,
+  input,
+  textarea,
+  select {
+    font: inherit;
+  }
+
+  a {
+    @apply text-inherit no-underline;
+  }
+
+  ::selection {
+    background: rgba(0, 229, 255, 0.28);
+  }
+}
+
+@layer components {
+  .nep-panel {
+    @apply rounded-xl border border-nep-line bg-nep-panel;
+  }
+
+  .nep-input {
+    @apply w-full rounded-lg border border-nep-line bg-nep-bg/70 px-3 py-2 text-sm text-nep-text placeholder:text-nep-muted/60 focus:border-nep-cyan focus:outline-none;
+  }
+
+  .nep-label {
+    @apply mb-1 block text-xs font-semibold uppercase tracking-wider text-nep-muted;
+  }
+
+  .nep-button {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg border border-nep-line px-3 py-1.5 text-sm font-semibold text-nep-text transition hover:border-nep-cyan/70 hover:bg-nep-cyan/10 disabled:cursor-not-allowed disabled:opacity-40;
+  }
+
+  .nep-button-primary {
+    @apply border-nep-cyan/60 bg-nep-cyan/15 text-nep-cyan hover:bg-nep-cyan/25;
+  }
+
+  .nep-button-danger {
+    @apply border-nep-red/60 bg-nep-red/10 text-nep-red hover:bg-nep-red/20;
+  }
+
+  .nep-chip {
+    @apply inline-flex items-center gap-1 rounded-full border border-nep-line bg-nep-panel2 px-2 py-0.5 text-[11px] font-semibold;
+  }
+}

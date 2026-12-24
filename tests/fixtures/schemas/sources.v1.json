@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:nepatrix:schema:sources.v1",
+  "title": "Nepatrix sources v1",
+  "description": "Source list stored at stories/<slug>/sources.json.",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "required": [
+      "url",
+      "publisher",
+      "published_at",
+      "type",
+      "verified",
+      "notes"
+    ],
+    "properties": {
+      "url": {
+        "type": "string",
+        "minLength": 1
+      },
+      "publisher": {
+        "type": "string",
+        "minLength": 1
+      },
+      "published_at": {
+        "oneOf": [
+          {"type": "string", "minLength": 1},
+          {"type": "null"}
+        ]
+      },
+      "type": {
+        "type": "string",
+        "enum": ["primary", "secondary", "discovery"]
+      },
+      "verified": {
+        "type": "boolean"
+      },
+      "notes": {
+        "type": ["string", "null"]
+      }
+    },
+    "additionalProperties": false
+  }
+}

@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:nepatrix:schema:script.v1",
+  "title": "Nepatrix script v1",
+  "description": "Versioned script document stored at stories/<slug>/scripts/script.vN.json.",
+  "type": "object",
+  "required": [
+    "platform",
+    "language",
+    "hook",
+    "beats",
+    "text",
+    "word_count",
+    "est_duration",
+    "based_on"
+  ],
+  "properties": {
+    "platform": {
+      "type": "string",
+      "minLength": 1
+    },
+    "language": {
+      "type": "string",
+      "minLength": 1
+    },
+    "hook": {
+      "type": "string"
+    },
+    "beats": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "text"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "text": {
+      "type": "string",
+      "minLength": 1
+    },
+    "word_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "est_duration": {
+      "type": "number",
+      "minimum": 0
+    },
+    "based_on": {
+      "oneOf": [
+        {"type": "string", "minLength": 1},
+        {"type": "null"}
+      ]
+    }
+  },
+  "additionalProperties": false
+}
