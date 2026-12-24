@@ -242,3 +242,26 @@
 - No keyboard shortcuts (`a`/`r`/`e`) wired on the Jobs review page yet.
 - Unverified-claim highlighting in results (§7.4 step 5) is not yet implemented.
 - No paid services, model calls, publishing, or token commits.
+
+
+## 2026-12-25 — T3.1 Assembly worker (`studio/workers/assembly.py`)
+
+**Built**
+- Implemented `studio/workers/assembly.py` (and `studio/workers/__init__.py`) directly from design §14.3 (since `studio_demo/cut.py` and its `AGENTS.md` ticket were not present in the workspace):
+  - Integer frame math with `out` exclusive: `seconds_to_frame`, `frame_to_seconds`, `frame_to_timecode` (`HH:MM:SS:FF`), `seconds_to_srt_timestamp` (`HH:MM:SS,mmm`).
+  - Timebase checks (`check_timebase`): rejects `vfr: True`, mismatched `r_frame_rate`/`avg_frame_rate` (including decimal rates like `"29.4/1"`), mismatched project fps, and unsupported fps values (only `24, 25, 30, 50, 60`).
+  - Input validation: `validate_transcript` (unique IDs, `end > start`, non-zero frame duration, non-overlapping segments) and `validate_shotlist` (unique IDs, valid source ranges).
+  - `build_edit_plan`: aligns picture shots to speech segments without stretching speech; marks missing assets/unassigned shots into `missing_shots` (or raises `MissingMediaError` when `strict_media=True`).
+  - Renderers: `render_edl` (CMX3600 non-drop-frame), `render_srt`, and `render_missing_shots_md`.
+  - `write_assembly_outputs` / `assemble_story`: writes next immutable `edit_plan.vN.json`, `cuts.edl`, `subs.srt`, and `missing_shots.md`; reports `preview_status: "skipped:ffmpeg_unavailable"` when `ffmpeg` is absent.
+- Tests: `tests/test_assembly.py` (6 tests covering frame/timecode math, `out`-exclusive alignment, VFR/timebase rejection, invalid ranges & duplicate IDs, missing media + strict mode, EDL/SRT rendering, and versioned outputs).
+
+**Tests**
+- `python -m pytest -q tests/test_assembly.py` → `6 passed in 1.18s` (local Python 3.12.1).
+- Caught and fixed `_parse_rate` handling for fractional strings with decimal numerators (e.g. `"29.4/1"`).
+
+**Decisions / limitations**
+- `ffmpeg`/`ffprobe` are not installed on this machine, so `preview.mp4` rendering and decode-based frame-count verification against real video files are deferred until installed.
+- `timeline.fcpxml` export is explicitly "later" per §14.3 and not included yet.
+- Assembly FastAPI endpoints (`/api/assembly/{slug}/build`, `/api/assembly/{slug}/export`) and SvelteKit Assembly tab are not wired yet.
+- No paid services, model calls, publishing, or token commits.
