@@ -91,3 +91,31 @@
 - `status` trusts the cache; external edits made directly to data files require `studio reindex` or `studio sync` unless the index is missing/corrupt (then it is rebuilt automatically).
 - `status` still hashes every local media file to detect `changed`/`missing-local`; for very large libraries this may be slow later (can be optimized with mtime/size caching).
 - No paid services, model calls, publishing, or token commits.
+
+## 2026-12-25 — T1.1 FastAPI app: stories, gates, storage endpoints, SSE
+
+**Built**
+- `studio/core/gates.py`: story workflow statuses and gate checks. `facts_verified` gates `SCRIPTING`, `script_approved` gates `RECORDING`, `publish_review` gates `READY`; moving to `KILLED` requires a non-empty reason.
+- `studio/api/app.py`: FastAPI app factory (`create_app`) with lazy config loading, exception handlers, and a module-level `app` for `uvicorn studio.api.app:app`.
+- `studio/api/routers/stories.py`:
+  - `GET /api/stories` (optional `status` / `series` filters), `POST /api/stories`, `GET /api/stories/{slug}`, `PATCH /api/stories/{slug}`, `POST /api/stories/{slug}/move`.
+  - Stories validate against `story.v1.json`; writes are atomic, update the SQLite `stories` row when an index exists, and commit locally in `nepatrix-data`.
+  - Create enforces gates for directly created gated statuses; PATCH rejects status changes; `/move` enforces gates and records `killed_reason` for `KILLED`.
+- `studio/api/routers/storage.py`: `GET /api/storage/status`, `POST /api/storage/{push,pull,offload,pin,unpin,lock,unlock}` accepting `{paths}` or `{story}`; reuses the T0.2 sync engine and maps failures to 404/409/502 responses.
+- `studio/api/routers/sync.py`: `POST /api/sync` runs pull → reindex → push.
+- `studio/api/events.py` + `studio/api/routers/events.py`: thread-safe event broker and `GET /api/events` SSE stream (`connected` event, heartbeats, live story/storage/sync events).
+- Updated `studio/core/index.py` with incremental `update_story_if_indexed`.
+- Added `fastapi`, `uvicorn` dependencies and `httpx` dev dependency.
+- Added `tests/test_gates.py`, `tests/test_api_stories.py`, `tests/test_api_storage.py`, `tests/test_api_events.py`.
+
+**Tests**
+- `python -m pytest -q` → `110 passed` (`93.61s`; local Python 3.12.1).
+- Covers story CRUD, local git commits, schema rejection, gate blocking/allowance, KILLED reason, index updates, storage push/pull/offload/pin/lock flows, simulated upload/download/verification failures, corrupt remotes, sync endpoint, SSE broker and live streaming.
+
+**Decisions / limitations**
+- Gate key names concretized in `story.gates`: `facts_verified`, `script_approved`, `publish_review` (design only showed `gates{}` without a shape). Values must be JSON boolean `true`.
+- Gate check applies to the target column's gate only (per §5.2 wording); earlier gates are not re-checked when jumping columns.
+- No DELETE story endpoint: §5.2 uses `KILLED` instead of deletion, and the design API list does not define delete.
+- Additional convenience endpoints `unpin`, `unlock`, and `GET /api/stories/{slug}` were added beyond the §11 list.
+- API server is run directly with `uvicorn studio.api.app:app --host 127.0.0.1 --port 8000`; no Studio SvelteKit UI yet (T1.2).
+- No paid services, model calls, publishing, or token commits.

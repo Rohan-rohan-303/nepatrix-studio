@@ -200,6 +200,49 @@ ON CONFLICT(sha256) DO UPDATE SET
 """
 
 
+STORY_COLUMNS = (
+    "slug, title, series, status, priority, platforms_json, "
+    "owner, gates_json, confidential, killed_reason, "
+    "created_at, updated_at, file_path"
+)
+
+STORY_UPSERT_SQL = f"""
+INSERT INTO stories ({STORY_COLUMNS})
+VALUES ({', '.join(['?'] * 13)})
+ON CONFLICT(slug) DO UPDATE SET
+    title = excluded.title,
+    series = excluded.series,
+    status = excluded.status,
+    priority = excluded.priority,
+    platforms_json = excluded.platforms_json,
+    owner = excluded.owner,
+    gates_json = excluded.gates_json,
+    confidential = excluded.confidential,
+    killed_reason = excluded.killed_reason,
+    created_at = excluded.created_at,
+    updated_at = excluded.updated_at,
+    file_path = excluded.file_path
+"""
+
+
+def _story_values(story: dict[str, Any], file_path: str) -> tuple[Any, ...]:
+    return (
+        story["slug"],
+        story["title"],
+        story["series"],
+        story["status"],
+        int(story["priority"]),
+        json.dumps(story["platforms"], ensure_ascii=False),
+        story["owner"],
+        json.dumps(story["gates"], ensure_ascii=False),
+        1 if story.get("confidential") else 0,
+        story.get("killed_reason"),
+        story["created_at"],
+        story["updated_at"],
+        file_path,
+    )
+
+
 def _insert_assets(conn: sqlite3.Connection, data_dir: Path) -> int:
     manifest_dir = Path(data_dir) / "manifest"
     if not manifest_dir.is_dir():
@@ -229,30 +272,7 @@ def _insert_stories(conn: sqlite3.Connection, data_dir: Path) -> int:
     for path in sorted(stories_dir.glob("*/story.json")):
         rel_path = path.relative_to(data_dir).as_posix()
         story = _read_document(path, rel_path, data_dir, "story.v1.json")
-        conn.execute(
-            """
-            INSERT INTO stories (
-                slug, title, series, status, priority, platforms_json,
-                owner, gates_json, confidential, killed_reason,
-                created_at, updated_at, file_path
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                story["slug"],
-                story["title"],
-                story["series"],
-                story["status"],
-                int(story["priority"]),
-                json.dumps(story["platforms"], ensure_ascii=False),
-                story["owner"],
-                json.dumps(story["gates"], ensure_ascii=False),
-                1 if story.get("confidential") else 0,
-                story.get("killed_reason"),
-                story["created_at"],
-                story["updated_at"],
-                rel_path,
-            ),
-        )
+        conn.execute(STORY_UPSERT_SQL, _story_values(story, rel_path))
         count += 1
     return count
 
@@ -451,6 +471,30 @@ def update_asset_if_indexed(config: Config, entry: dict[str, Any]) -> bool:
         if meta_row is None or meta_row["value"] != str(INDEX_SCHEMA_VERSION):
             return False
         conn.execute(ASSET_UPSERT_SQL, _asset_values(entry))
+        conn.commit()
+        return True
+    except sqlite3.Error:
+        return False
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def update_story_if_indexed(config: Config, story: dict[str, Any]) -> bool:
+    """Upsert one story row when a valid index already exists."""
+    path = index_path(config)
+    if not path.is_file():
+        return False
+    conn: sqlite3.Connection | None = None
+    try:
+        conn = _connect(path)
+        meta_row = conn.execute(
+            "SELECT value FROM meta WHERE key = 'schema_version'"
+        ).fetchone()
+        if meta_row is None or meta_row["value"] != str(INDEX_SCHEMA_VERSION):
+            return False
+        file_path = f"stories/{story['slug']}/story.json"
+        conn.execute(STORY_UPSERT_SQL, _story_values(story, file_path))
         conn.commit()
         return True
     except sqlite3.Error:
