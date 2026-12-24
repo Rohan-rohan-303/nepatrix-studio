@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nepatrix-studio"
+version = "0.1.0"
+description = "Nepatrix Studio: local-first content studio"
+requires-python = ">=3.12"
+dependencies = [
+  "huggingface_hub>=0.23",
+  "jsonschema>=4.22",
+  "typer>=0.12",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8",
+]
+
+[project.scripts]
+studio = "studio.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["studio*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
