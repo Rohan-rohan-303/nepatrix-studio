@@ -193,3 +193,25 @@
 - Unverified factual claim tagging in results (§7.4 step 5) is not implemented yet.
 - `ffmpeg`/`ffprobe` remain unavailable on this machine, so media metadata fields stay `null`.
 - No paid services, model calls, publishing, or token commits.
+
+
+## 2026-12-25 — T2.2 `nepatrix_runner` package + Kaggle notebook example
+
+**Built**
+- Standalone installable package under `runner/` (`runner/pyproject.toml`, `runner/nepatrix_runner/`):
+  - Depends only on `huggingface_hub` and `jsonschema` (no dependency on `studio/`).
+  - `Runner` with `RUN_MODE` (`dry_run` default | `resume` | `overwrite`, read from argument or `RUN_MODE` env var).
+  - Methods per §8.2: `pull()`, `claim(types, limit)` (optimistic git mv + commit + push, resets/pulls/moves to next job on race loss), `heartbeat(job)`, `fetch_text(job, name_or_ref)` (path-traversal guarded), `fetch_input(job, name_or_ref)` (HF download + SHA-256 verification), `validate(output, schema_path)`, `log_event(...)` (`results/<id>.log.jsonl`), `submit(...)` (validates output + `result.v1.json`, batches artifact uploads, moves to `jobs/done/`), `fail(job, error)`, and `run_once(handler, types, limit, model)`.
+  - Token safety: tokens are accepted via args or env vars, omitted from `repr()`, and redacted from git error messages.
+- Kaggle notebook example: `runner/examples/kaggle_runner_example.ipynb` showing Kaggle Secrets (`GITHUB_TOKEN`, `HF_TOKEN`), `RUN_MODE`, claiming `asr.transcribe` jobs, sha256-verified narration download, placeholder transcription handler, and `submit()`/`fail()`.
+- Tests: `tests/test_runner.py` (6 tests covering `dry_run` no-push/no-upload, real two-runner git claim race moving loser to next job, `fetch_text` + path traversal rejection, `fetch_input` sha256 verification + mismatch failure, `resume` vs `overwrite`, `heartbeat`, `run_once` failure routing, token redaction, and notebook JSON validity).
+
+**Tests**
+- `python -m pytest -q tests/test_runner.py` → `6 passed in 14.96s` (local Python 3.12.1).
+- Previous `studio/` (123 passed) and `nepatrix-data` (69 passed) code was untouched.
+
+**Decisions / limitations**
+- `nepatrix_runner` defaults `RUN_MODE` to `dry_run` for safety; callers must explicitly set `resume` or `overwrite` to push to git/HF.
+- The Kaggle notebook uses a placeholder transcription function (`run_whisper_placeholder`) so no GPU model download or paid call is executed automatically; swap in `faster-whisper` / `whisper-large-v3` when running on Kaggle GPU.
+- Live Kaggle/HF execution was not run in this environment; HF download/upload paths were tested against `FakeHF`.
+- No paid services, model calls, publishing, or token commits.
