@@ -1,0 +1,173 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:nepatrix:schema:job.v1",
+  "title": "Nepatrix job v1",
+  "description": "One unit of work for any runner. Stored at jobs/<state>/<id>.json.",
+  "type": "object",
+  "required": [
+    "id",
+    "schema",
+    "type",
+    "story",
+    "inputs",
+    "prompt",
+    "params",
+    "output_schema",
+    "constraints",
+    "created_at",
+    "status",
+    "claim"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+    },
+    "schema": {
+      "const": "job.v1"
+    },
+    "type": {
+      "type": "string",
+      "enum": [
+        "radar.fetch",
+        "radar.rank",
+        "story.research",
+        "script.hooks",
+        "script.draft",
+        "script.adapt",
+        "shotlist.make",
+        "asr.transcribe",
+        "asset.generate.image",
+        "asset.generate.video",
+        "assembly.rough_cut",
+        "export.platforms",
+        "analytics.summarise"
+      ]
+    },
+    "story": {
+      "oneOf": [
+        { "type": "null" },
+        { "$ref": "#/$defs/relative_path" }
+      ]
+    },
+    "inputs": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/input"
+      }
+    },
+    "prompt": {
+      "oneOf": [
+        { "type": "null" },
+        { "$ref": "#/$defs/relative_path" }
+      ]
+    },
+    "params": {
+      "type": "object"
+    },
+    "output_schema": {
+      "$ref": "#/$defs/relative_path"
+    },
+    "constraints": {
+      "type": "object",
+      "properties": {
+        "no_new_facts": { "type": "boolean" },
+        "max_cost_npr": { "type": "number", "minimum": 0 },
+        "needs_gpu": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "created_at": {
+      "$ref": "#/$defs/timestamp"
+    },
+    "status": {
+      "type": "string",
+      "enum": ["open", "claimed", "done", "failed"]
+    },
+    "claim": {
+      "oneOf": [
+        { "type": "null" },
+        { "$ref": "#/$defs/claim" }
+      ]
+    },
+    "error": {
+      "type": ["string", "null"]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "status": { "const": "open" } },
+        "required": ["status"]
+      },
+      "then": {
+        "properties": { "claim": { "type": "null" } }
+      }
+    },
+    {
+      "if": {
+        "properties": { "status": { "const": "claimed" } },
+        "required": ["status"]
+      },
+      "then": {
+        "properties": { "claim": { "$ref": "#/$defs/claim" } }
+      }
+    }
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$"
+    },
+    "relative_path": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$)).+$"
+    },
+    "claim": {
+      "type": "object",
+      "required": ["runner", "at"],
+      "properties": {
+        "runner": { "type": "string", "minLength": 1 },
+        "at": { "$ref": "#/$defs/timestamp" }
+      },
+      "additionalProperties": false
+    },
+    "input": {
+      "type": "object",
+      "required": ["kind", "ref"],
+      "properties": {
+        "kind": { "type": "string", "enum": ["text", "blob"] },
+        "name": { "type": "string", "minLength": 1 },
+        "ref": { "type": "string", "minLength": 1 },
+        "path": { "$ref": "#/$defs/relative_path" }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "kind": { "const": "blob" } },
+            "required": ["kind"]
+          },
+          "then": {
+            "properties": {
+              "ref": {
+                "type": "string",
+                "pattern": "^sha256:[a-f0-9]{64}$"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "ref": { "$ref": "#/$defs/relative_path" }
+            }
+          }
+        }
+      ],
+      "additionalProperties": false
+    }
+  }
+}

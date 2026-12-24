@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from pathlib import Path
 
 import pytest
@@ -372,7 +373,13 @@ def test_status_after_offload_reports_cold(workspace, fake_hf):
 def test_reindex_counts_entries(workspace):
     add_sample(workspace)
     info = engine.reindex(workspace.config)
-    assert info == {"entries": 1, "by_state": {"local": 1}, "sqlite": False}
+    assert info["entries"] == 1
+    assert info["by_state"] == {"local": 1}
+    assert info["stories"] == 0
+    assert info["jobs"] == 0
+    assert info["results"] == 0
+    assert info["sqlite"] is True
+    assert Path(info["index_path"]).is_file()
 
 
 def test_sync_pulls_and_pushes_data_repo(workspace, fake_hf):
@@ -393,7 +400,19 @@ def test_sync_reports_new_results_from_remote(workspace, fake_hf):
     run_git(other, "config", "user.name", "Other")
     run_git(other, "config", "user.email", "other@example.com")
     (other / "results").mkdir(exist_ok=True)
-    (other / "results" / "job1.json").write_text('{"schema": "result.v1"}', encoding="utf-8")
+    result_doc = {
+        "job_id": "job1",
+        "schema": "result.v1",
+        "runner": "test-runner",
+        "model": "test-model",
+        "produced_at": "2026-12-26T09:00:00Z",
+        "output": {"text": "hello"},
+        "artifacts": [],
+        "cost": {"npr": 0},
+    }
+    (other / "results" / "job1.json").write_text(
+        json.dumps(result_doc), encoding="utf-8"
+    )
     run_git(other, "add", "-A")
     run_git(other, "commit", "-m", "add result")
     run_git(other, "push")
@@ -401,6 +420,8 @@ def test_sync_reports_new_results_from_remote(workspace, fake_hf):
     result = engine.sync_data(workspace.config)
     assert result.results == 1
     assert (workspace.data / "results" / "job1.json").is_file()
+    sqlite_path = workspace.root / ".studio" / "index.sqlite"
+    assert sqlite_path.is_file()
 
 
 def test_sync_requires_git_repo(workspace):

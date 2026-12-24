@@ -8,6 +8,7 @@ from typing import Optional
 import typer
 
 from .core.config import Config, ConfigError
+from .core.index import IndexBuildError
 from .core.schemas import SchemaValidationError
 from .sync import engine
 from .sync.hf import HFClient, HFError
@@ -22,6 +23,7 @@ app = typer.Typer(
 
 ERRORS = (
     ConfigError,
+    IndexBuildError,
     ManifestError,
     SchemaValidationError,
     GitConflictError,
@@ -359,17 +361,20 @@ def sync(ctx: typer.Context) -> None:
 
 @app.command()
 def reindex(ctx: typer.Context) -> None:
-    """Validate and recount manifest entries (SQLite index arrives in T0.3)."""
+    """Rebuild the SQLite index from data-repo files."""
     try:
         config = _load_config(ctx)
         info = engine.reindex(config)
-        typer.echo(f"manifest entries: {info['entries']}")
+        typer.echo(
+            f"indexed: {info['entries']} asset(s), {info['stories']} story(ies), "
+            f"{info['jobs']} job(s), {info['results']} result(s)"
+        )
         if info["by_state"]:
             states = ", ".join(
                 f"{k}={v}" for k, v in sorted(info["by_state"].items())
             )
             typer.echo(f"states: {states}")
-        typer.echo("SQLite index not built yet (T0.3).")
+        typer.echo(f"SQLite index: {info['index_path']}")
     except typer.Exit:
         raise
     except ERRORS as exc:

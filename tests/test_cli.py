@@ -55,6 +55,8 @@ def test_add_and_status(workspace):
     assert res.exit_code == 0, res.output
     assert "added:" in res.output
     assert (workspace.media / "stories" / "s1" / "raw" / "clip.mp4").is_file()
+    db_path = workspace.root / ".studio" / "index.sqlite"
+    assert not db_path.exists()
 
     res = invoke(workspace, "status")
     assert res.exit_code == 0, res.output
@@ -63,6 +65,20 @@ def test_add_and_status(workspace):
     assert "Entries: 1" in res.output
     assert "local-only: 1" in res.output
     assert "unpushed commits: 0" in res.output
+    assert db_path.is_file()
+
+
+def test_reindex_invalid_data_exits_nonzero(workspace):
+    source = make_source(workspace)
+    assert invoke(workspace, "add", str(source)).exit_code == 0
+    bad = workspace.data / "stories" / "broken" / "story.json"
+    bad.parent.mkdir(parents=True)
+    bad.write_text("{not json", encoding="utf-8")
+
+    res = invoke(workspace, "reindex")
+    assert res.exit_code == 1
+    assert "Error:" in res.output
+    assert not (workspace.root / ".studio" / "index.sqlite").exists()
 
 
 def test_add_same_file_again_reports_already_tracked(workspace):
@@ -201,13 +217,14 @@ def test_sync_and_reindex_cli(workspace, fake_hf, monkeypatch):
 
     res = invoke(workspace, "reindex")
     assert res.exit_code == 0, res.output
-    assert "manifest entries: 1" in res.output
-    assert "SQLite index not built yet" in res.output
+    assert "indexed: 1 asset(s), 0 story(ies), 0 job(s), 0 result(s)" in res.output
+    assert "SQLite index:" in res.output
 
     res = invoke(workspace, "sync")
     assert res.exit_code == 0, res.output
     assert "synced: 1 manifest entr(ies)" in res.output
     assert workspace.git.unpushed_count() == 0
+    assert (workspace.root / ".studio" / "index.sqlite").is_file()
 
 
 def test_missing_config_returns_error(tmp_path):

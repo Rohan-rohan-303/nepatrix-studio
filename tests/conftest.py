@@ -12,7 +12,7 @@ from studio.core.config import Config
 from studio.sync.git import GitRepo
 
 ROOT = Path(__file__).resolve().parents[1]
-SCHEMA_FIXTURE = ROOT / "tests" / "fixtures" / "schemas" / "manifest_entry.v1.json"
+SCHEMA_FIXTURES_DIR = ROOT / "tests" / "fixtures" / "schemas"
 
 
 def run_git(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -25,8 +25,10 @@ def run_git(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
 
 
 def _init_data_repo(data_dir: Path, remote: Path) -> None:
-    (data_dir / "schemas").mkdir(parents=True, exist_ok=True)
-    shutil.copy2(SCHEMA_FIXTURE, data_dir / "schemas" / "manifest_entry.v1.json")
+    schema_dir = data_dir / "schemas"
+    schema_dir.mkdir(parents=True, exist_ok=True)
+    for schema_file in SCHEMA_FIXTURES_DIR.glob("*.json"):
+        shutil.copy2(schema_file, schema_dir / schema_file.name)
     run_git(data_dir, "init", "-b", "main")
     run_git(data_dir, "config", "user.name", "Test User")
     run_git(data_dir, "config", "user.email", "test@example.com")

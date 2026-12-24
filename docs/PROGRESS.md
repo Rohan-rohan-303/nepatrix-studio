@@ -69,3 +69,25 @@
 - `studio.exe` is installed under `C:\Users\LENOVO\AppData\Roaming\Python\Python312\Scripts\` (not currently on PATH); use `python -m studio.cli` or add that folder to PATH.
 - Auto-offload command/UI not wired yet (policy helper exists; settings default disabled).
 - No production data was pushed during the smoke test; test blobs live only in `nepatrix-media-test`.
+
+## 2026-12-25 — T0.3 SQLite index + `reindex` from files + status table
+
+**Built**
+- `studio/core/index.py`: rebuildable SQLite index at `<root>/.studio/index.sqlite` with schema version in `meta`.
+- Tables: `assets` (manifest entries), `stories` (`stories/<slug>/story.json`), `jobs` (`jobs/<state>/<id>.json`), `results` (`results/<job_id>.json`), plus lookup indexes on path/state/story/type.
+- `reindex` builds into a temp file in `.studio/` and atomically replaces the old DB; validates each indexed JSON against `schemas/`; validates manifest hash/path consistency; failures preserve the previous index and clean up temp files.
+- `studio reindex` CLI now rebuilds the database and reports asset/story/job/result counts plus the DB path.
+- `studio sync` now performs pull --rebase → real SQLite reindex → push (with retry after rejection).
+- `studio status` now reads asset rows from the index; auto-builds/rebuilds when the DB is missing, corrupt, or has an old schema version; still verifies local file hashes for `changed`/`missing-local`, disk usage, and unpushed git commits.
+- Existing manifest mutations (`add`, `push`, `offload`, `pull`, `pin/unpin`, `lock/unlock`) incrementally upsert the asset row when a valid index exists.
+- Test fixtures now include all four schema files; added `tests/test_index.py` and CLI coverage.
+
+**Tests**
+- `python -m pytest -q` → `79 passed` (`69.94s`; local Python 3.12.1).
+- Local `~/Nepatrix`: `python -m studio.cli reindex|status|sync` all pass; `.studio/index.sqlite` created; `nepatrix-data` remains clean.
+
+**Decisions / limitations**
+- Indexed entities are limited to the four schema-backed types currently in `nepatrix-data` (assets, stories, jobs, results). Series, sources, scripts, transcripts, edit plans, review, radar, analytics, and ledger tables will be added alongside their schemas in later tickets.
+- `status` trusts the cache; external edits made directly to data files require `studio reindex` or `studio sync` unless the index is missing/corrupt (then it is rebuilt automatically).
+- `status` still hashes every local media file to detect `changed`/`missing-local`; for very large libraries this may be slow later (can be optimized with mtime/size caching).
+- No paid services, model calls, publishing, or token commits.

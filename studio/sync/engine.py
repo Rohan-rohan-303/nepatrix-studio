@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import getpass
-from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from ..core import index as index_module
 from ..core.config import Config
 from ..core.files import atomic_copy_file, sha256_file, utc_now_iso
 from .git import GitError, GitRepo
@@ -99,6 +99,13 @@ def _is_relative_to(path: Path, parent: Path) -> bool:
         return False
 
 
+def _save_entry(config: Config, entry: dict[str, Any]) -> Path:
+    """Write a manifest entry, then update the SQLite cache when present."""
+    path = save_entry(config.data_dir, entry)
+    index_module.update_asset_if_indexed(config, entry)
+    return path
+
+
 def add_file(
     config: Config,
     source: Path | str,
@@ -145,7 +152,7 @@ def add_file(
             raise SyncError(f"Could not copy {source_path} to {target}: {exc}") from exc
 
     entry = entry_from_media_file(target, rel, rights=rights, sha256=sha)
-    save_entry(config.data_dir, entry)
+    _save_entry(config, entry)
     return AddResult(entry=entry, created=True)
 
 
@@ -213,7 +220,7 @@ def push_entries(
                 entry["state"] = "warm"
                 entry["remote"] = hf.remote_uri(sha)
                 entry["updated_at"] = now
-                paths.append(save_entry(config.data_dir, entry))
+                paths.append(_save_entry(config, entry))
                 result.uploaded.append(sha)
             else:
                 result.failed[sha] = err
@@ -313,7 +320,7 @@ def offload_entries(
                 continue
         entry["state"] = "cold"
         entry["updated_at"] = now
-        paths.append(save_entry(config.data_dir, entry))
+        paths.append(_save_entry(config, entry))
         result.offloaded.append(sha)
 
     if paths:
@@ -367,7 +374,7 @@ def pull_entries(
                 continue
             entry["state"] = "warm"
             entry["updated_at"] = now
-            paths.append(save_entry(config.data_dir, entry))
+            paths.append(_save_entry(config, entry))
             result.restored.append(sha)
             continue
 
@@ -402,7 +409,7 @@ def pull_entries(
             if hash_mismatch:
                 entry["state"] = "corrupt"
                 entry["updated_at"] = now
-                paths.append(save_entry(config.data_dir, entry))
+                paths.append(_save_entry(config, entry))
                 result.corrupt.append(sha)
                 result.failed[sha] = f"corrupt remote blob: {last_error}"
             else:
@@ -416,7 +423,7 @@ def pull_entries(
             continue
         entry["state"] = "warm"
         entry["updated_at"] = now
-        paths.append(save_entry(config.data_dir, entry))
+        paths.append(_save_entry(config, entry))
         result.restored.append(sha)
 
     if paths:
@@ -448,7 +455,7 @@ def pin_entries(
             continue
         entry["pinned"] = pinned
         entry["updated_at"] = now
-        paths.append(save_entry(config.data_dir, entry))
+        paths.append(_save_entry(config, entry))
         result.changed.append(sha)
     if paths:
         verb = "pin" if pinned else "unpin"
@@ -498,7 +505,7 @@ def lock_entries(
                 continue
             entry["locked_by"] = None
         entry["updated_at"] = now
-        paths.append(save_entry(config.data_dir, entry))
+        paths.append(_save_entry(config, entry))
         result.changed.append(sha)
     if paths:
         verb = "lock" if locked else "unlock"
@@ -510,31 +517,31 @@ def lock_entries(
 
 def status_report(config: Config, git: GitRepo | None = None) -> dict[str, Any]:
     git = git if git is not None else default_git(config)
-    entries = list_entries(config.data_dir)
+    assets = index_module.list_assets(config)
     rows: list[dict[str, Any]] = []
-    for entry in entries:
-        local = media_file_path(config, entry)
+    for asset in assets:
+        local = media_file_path(config, asset["path"])
         exists = local.is_file()
         matches: bool | None = None
         changed = False
         if exists:
             try:
-                matches = sha256_file(local) == entry["sha256"]
+                matches = sha256_file(local) == asset["sha256"]
             except OSError:
                 matches = False
             changed = matches is False
         rows.append(
             {
-                "sha256": entry["sha256"],
-                "path": entry["path"],
-                "state": entry["state"],
-                "size": entry["size"],
+                "sha256": asset["sha256"],
+                "path": asset["path"],
+                "state": asset["state"],
+                "size": asset["size"],
                 "local_exists": exists,
                 "local_hash_matches": matches,
                 "changed": changed,
-                "missing_local": entry["state"] in ("local", "warm") and not exists,
-                "pinned": bool(entry.get("pinned")),
-                "locked_by": entry.get("locked_by"),
+                "missing_local": asset["state"] in ("local", "warm") and not exists,
+                "pinned": bool(asset.get("pinned")),
+                "locked_by": asset.get("locked_by"),
             }
         )
 
@@ -550,14 +557,17 @@ def status_report(config: Config, git: GitRepo | None = None) -> dict[str, Any]:
                     pass
         return total
 
-    counts = Counter(e["state"] for e in entries)
+    state_counts: dict[str, int] = {}
+    for asset in assets:
+        state = asset["state"]
+        state_counts[state] = state_counts.get(state, 0) + 1
     summary = {
-        "entries": len(entries),
-        "local_only": counts.get("local", 0),
-        "warm": counts.get("warm", 0),
-        "cold": counts.get("cold", 0),
-        "missing": counts.get("missing", 0),
-        "corrupt": counts.get("corrupt", 0),
+        "entries": len(assets),
+        "local_only": state_counts.get("local", 0),
+        "warm": state_counts.get("warm", 0),
+        "cold": state_counts.get("cold", 0),
+        "missing": state_counts.get("missing", 0),
+        "corrupt": state_counts.get("corrupt", 0),
         "changed": sum(1 for r in rows if r["changed"]),
         "missing_local": sum(1 for r in rows if r["missing_local"]),
         "disk_usage_bytes": _dir_bytes(config.media_dir),
@@ -569,10 +579,8 @@ def status_report(config: Config, git: GitRepo | None = None) -> dict[str, Any]:
 
 
 def reindex(config: Config) -> dict[str, Any]:
-    # Full SQLite index + reindex is T0.3; T0.2 validates manifest entries and counts them.
-    entries = list_entries(config.data_dir)
-    by_state = dict(Counter(e["state"] for e in entries))
-    return {"entries": len(entries), "by_state": by_state, "sqlite": False}
+    """Rebuild the SQLite index from data-repo files."""
+    return index_module.rebuild(config)
 
 
 def sync_data(config: Config, git: GitRepo | None = None) -> SyncResult:
@@ -591,13 +599,9 @@ def sync_data(config: Config, git: GitRepo | None = None) -> SyncResult:
             git.push()
     except GitError as exc:
         raise SyncError(str(exc)) from exc
-    results_dir = config.data_dir / "results"
-    results_count = (
-        len(list(results_dir.glob("*.json"))) if results_dir.is_dir() else 0
-    )
     return SyncResult(
         pulled_output=pulled,
         entries=index_info["entries"],
-        results=results_count,
+        results=index_info["results"],
         pushed=True,
     )
