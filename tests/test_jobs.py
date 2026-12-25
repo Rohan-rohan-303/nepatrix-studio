@@ -11,6 +11,7 @@ from studio.core.config import Config
 from studio.core.files import atomic_write_json, read_json
 from studio.core.index import rebuild
 from studio.jobs import (
+    ConfidentialContentError,
     JobConflictError,
     JobPushError,
     JobValidationError,
@@ -288,6 +289,49 @@ def test_context_pack_and_extract_json(workspace):
         extract_json_from_text("no json anywhere")
 
 
+def test_context_pack_renders_params_and_guards_confidential(workspace):
+    story_dir = _seed_story(workspace.data)
+    (workspace.data / "prompts" / "templated.md").write_text(
+        "Write for {{ platform }} in {{ language }}; keep {{ unknown }} literal.",
+        encoding="utf-8",
+    )
+    story_doc = read_json(story_dir / "story.json")
+    story_doc["confidential"] = True
+    atomic_write_json(story_dir / "story.json", story_doc)
+
+    job = create_job(
+        workspace.config,
+        job_type="script.draft",
+        story="momo-ad",
+        prompt="prompts/templated.md",
+        params={"platform": "tiktok", "language": "ne"},
+    )
+    with pytest.raises(ConfidentialContentError):
+        render_context_pack(workspace.config, job["id"])
+
+    pack = render_context_pack(
+        workspace.config, job["id"], confirm_confidential=True
+    )
+    assert "Write for tiktok in ne; keep {{ unknown }} literal." in pack
+    assert "Momo shop opened in 2024." in pack
+
+
+def test_invalid_script_result_with_existing_script_diffs_as_json(workspace):
+    story_dir = _seed_story(workspace.data)
+    _seed_script_v1(story_dir)
+    job = create_job(workspace.config, job_type="script.draft", story="momo-ad")
+    import_result_text(
+        workspace.config,
+        job["id"],
+        '{"platform": "tiktok"}',
+        model="chat:test",
+    )
+    diff = compute_result_diff(workspace.config, job["id"])
+    assert diff["a"] == "none"
+    assert diff["b"] == "proposed"
+    assert any('"platform": "tiktok"' in line["text"] for line in diff["lines"])
+
+
 def test_import_result_valid_and_rejected_schema(workspace):
     _seed_story(workspace.data)
     job_bad = create_job(workspace.config, job_type="script.draft", story="momo-ad")
@@ -348,9 +392,11 @@ def test_accept_with_diff_writes_next_version_and_reject_reopens(workspace):
     assert v2["text"] == "सम्पादित अन्तिम स्क्रिप्ट।"
     assert v2["based_on"] == job["id"]
 
-    # Double accept is blocked.
+    # Double accept is blocked, and an accepted result cannot be rejected.
     with pytest.raises(ResultConflictError):
         accept_result(workspace.config, job["id"])
+    with pytest.raises(ResultConflictError):
+        reject_result(workspace.config, job["id"], reason="too late")
 
     # Reject requires reason and can reopen the job.
     job2 = create_job(workspace.config, job_type="script.draft", story="momo-ad")

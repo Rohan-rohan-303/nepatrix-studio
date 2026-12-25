@@ -57,6 +57,7 @@
   let contextPack = '';
   let contextPackOpen = false;
   let contextPackLoading = false;
+  let confidentialPrompt = false;
 
   // Import result
   let importText = '';
@@ -116,6 +117,7 @@
     actionError = '';
     contextPack = '';
     contextPackOpen = false;
+    confidentialPrompt = false;
     editMode = false;
     rejectReason = '';
     try {
@@ -170,15 +172,25 @@
     }
   }
 
-  async function handleLoadContextPack() {
+  async function handleLoadContextPack(confirmConfidential = false) {
     if (!selectedId) return;
     contextPackLoading = true;
     actionError = '';
+    if (!confirmConfidential) confidentialPrompt = false;
     try {
-      contextPack = await getContextPack(selectedId);
+      contextPack = await getContextPack(selectedId, confirmConfidential);
       contextPackOpen = true;
+      confidentialPrompt = false;
     } catch (error) {
-      actionError = error instanceof ApiError ? error.message : 'Could not load context pack.';
+      const detail =
+        error instanceof ApiError && error.detail && typeof error.detail === 'object'
+          ? (error.detail as { code?: string })
+          : null;
+      if (!confirmConfidential && detail?.code === 'confidential') {
+        confidentialPrompt = true;
+      } else {
+        actionError = error instanceof ApiError ? error.message : 'Could not load context pack.';
+      }
     } finally {
       contextPackLoading = false;
     }
@@ -418,7 +430,7 @@
                 type="button"
                 class="nep-button text-xs"
                 disabled={contextPackLoading}
-                on:click={handleLoadContextPack}
+                on:click={() => handleLoadContextPack(false)}
               >
                 {contextPackLoading ? 'Loading…' : 'Export context pack'}
               </button>
@@ -434,6 +446,27 @@
               {/if}
             </div>
           </div>
+
+          {#if confidentialPrompt}
+            <div
+              class="space-y-2 rounded-lg border border-nep-amber/50 bg-nep-amber/10 p-3 text-xs text-nep-amber"
+              role="alert"
+              data-testid="confidential-confirm"
+            >
+              <p>
+                This story is marked <strong>confidential</strong>. Confirm before exporting its
+                content into an external chat model.
+              </p>
+              <button
+                type="button"
+                class="nep-button border-nep-amber/50 text-xs text-nep-amber"
+                disabled={contextPackLoading}
+                on:click={() => handleLoadContextPack(true)}
+              >
+                Confirm and export
+              </button>
+            </div>
+          {/if}
 
           {#if contextPackOpen}
             <div class="space-y-2 rounded-lg border border-nep-line bg-nep-bg/70 p-3">

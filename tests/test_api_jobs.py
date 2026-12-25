@@ -151,3 +151,26 @@ def test_api_import_and_reject_with_reopen(workspace, fake_hf):
     assert resp.status_code == 200
     assert resp.json()["result"]["review"]["status"] == "rejected"
     assert resp.json()["job"]["status"] == "open"
+
+
+def test_api_context_pack_confidential_requires_confirmation(workspace, fake_hf):
+    story_dir = workspace.data / "stories" / "momo-ad"
+    _seed_story(workspace.data)
+    story = json.loads((story_dir / "story.json").read_text(encoding="utf-8"))
+    story["confidential"] = True
+    (story_dir / "story.json").write_text(json.dumps(story), encoding="utf-8")
+
+    app = create_app(config=workspace.config, hf_factory=lambda _cfg: fake_hf)
+    client = TestClient(app)
+    job = client.post("/api/jobs", json={"type": "script.draft", "story": "momo-ad"}).json()
+
+    resp = client.get(f"/api/jobs/{job['id']}/context-pack")
+    assert resp.status_code == 409
+    assert resp.json()["detail"]["code"] == "confidential"
+
+    resp = client.get(
+        f"/api/jobs/{job['id']}/context-pack",
+        params={"confirm_confidential": "true"},
+    )
+    assert resp.status_code == 200
+    assert "Verified fact one." in resp.text

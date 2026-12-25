@@ -116,12 +116,17 @@ def compute_result_diff(
     result, _res_path = load_result(config, job_id)
     output = result["output"]
 
-    if _is_script_job(job) and isinstance(output, dict):
+    if (
+        _is_script_job(job)
+        and isinstance(output, dict)
+        and not validate_output_against_job(config, job, output)
+    ):
         prev_label, prev_script = _latest_script(config, job.get("story"))
         if prev_script is not None and prev_label is not None:
             return diff_scripts(prev_label, "proposed", prev_script, output)
         return _json_diff("none", "proposed", None, output)
 
+    # Invalid outputs are shown as a JSON diff instead of crashing script diffing.
     return _json_diff("none", "proposed", None, output)
 
 
@@ -148,6 +153,8 @@ def accept_result(
     if errors:
         now = utc_now_iso()
         updated = dict(result)
+        if edited_output is not None:
+            updated["output"] = candidate
         updated["review"] = {
             "status": "rejected:schema",
             "reason": "Output failed schema validation on accept",
@@ -166,8 +173,16 @@ def accept_result(
     extra_paths: list[Path] = []
     story_ref = job.get("story")
 
-    if _is_script_job(job) and story_ref and isinstance(candidate, dict):
+    if _is_script_job(job):
+        if not isinstance(story_ref, str) or not story_ref.startswith("stories/"):
+            raise ResultValidationError(
+                f"Cannot accept script result for {job_id}: job has no valid story reference"
+            )
         slug = story_ref.split("/", 1)[1]
+        if not slug or "/" in slug or "\\" in slug or not (config.data_dir / "stories" / slug / "story.json").is_file():
+            raise ResultValidationError(
+                f"Cannot accept script result for {job_id}: story not found ({story_ref})"
+            )
         _next_num, script_path = _next_script_path(config, slug)
         script_doc = dict(candidate)
         script_doc["based_on"] = job_id
@@ -221,6 +236,11 @@ def reject_result(
         raise JobValidationError("A non-empty reason is required to reject a result")
 
     result, res_path = load_result(config, job_id)
+    review = result.get("review") or {}
+    if isinstance(review, dict) and review.get("status") == "accepted":
+        raise ResultConflictError(
+            f"Result for job {job_id} is already accepted and cannot be rejected"
+        )
     now = utc_now_iso()
     updated_result = dict(result)
     updated_result["review"] = {

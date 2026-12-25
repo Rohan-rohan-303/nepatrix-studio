@@ -181,6 +181,44 @@ describe('JobsView', () => {
     });
   });
 
+  it('requires confirmation before exporting a confidential story context pack', async () => {
+    const job = makeJob({ id: 'job-secret' });
+    const detail: JobDetail = { job, result: null, diff: null };
+    const fetchMock = mockFetch((url) => {
+      if (url === '/api/jobs/job-secret') return jsonResponse(detail);
+      if (url === '/api/jobs/job-secret/context-pack') {
+        return jsonResponse(
+          { detail: { message: 'Story is confidential', code: 'confidential' } },
+          409
+        );
+      }
+      if (url === '/api/jobs/job-secret/context-pack?confirm_confidential=true') {
+        return new Response('# NEPATRIX JOB job-secret\n\nsecret facts', {
+          status: 200,
+          headers: { 'Content-Type': 'text/markdown' }
+        });
+      }
+      return jsonResponse({ detail: `unexpected ${url}` }, 500);
+    });
+
+    const { getByTestId, getByRole } = render(JobsView, {
+      props: { jobs: [job], stories: [{ ...makeStory(), confidential: true }] }
+    });
+
+    await fireEvent.click(getByTestId('job-row'));
+    await waitFor(() => expect(getByRole('button', { name: 'Export context pack' })).toBeTruthy());
+    await fireEvent.click(getByRole('button', { name: 'Export context pack' }));
+    await waitFor(() => expect(getByTestId('confidential-confirm')).toBeTruthy());
+
+    await fireEvent.click(getByRole('button', { name: 'Confirm and export' }));
+    await waitFor(() => expect(getByTestId('context-pack').textContent).toContain('secret facts'));
+    expect(
+      fetchMock.calls.some(
+        (call) => call.url === '/api/jobs/job-secret/context-pack?confirm_confidential=true'
+      )
+    ).toBe(true);
+  });
+
   it('creates a new job from the modal', async () => {
     const fetchMock = mockFetch((url, init) => {
       if (url === '/api/jobs' && init?.method === 'POST') {

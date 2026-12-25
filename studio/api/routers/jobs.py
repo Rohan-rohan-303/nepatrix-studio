@@ -210,11 +210,14 @@ def post_reopen_job(
 @router.get("/jobs/{job_id}/context-pack")
 def get_context_pack(
     job_id: str,
+    confirm_confidential: bool = Query(False),
     app_state: AppState = Depends(get_state),
 ) -> PlainTextResponse:
     config = app_state.config()
     try:
-        markdown = render_context_pack(config, job_id)
+        markdown = render_context_pack(
+            config, job_id, confirm_confidential=confirm_confidential
+        )
     except JobError as exc:
         _raise_job_http(exc)
     return PlainTextResponse(content=markdown, media_type="text/markdown; charset=utf-8")

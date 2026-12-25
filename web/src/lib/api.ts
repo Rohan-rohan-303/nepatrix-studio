@@ -204,8 +204,10 @@ export const reopenJob = (jobId: string, reason?: string) =>
     body: JSON.stringify(reason ? { reason } : {})
   });
 
-export const getContextPack = (jobId: string) =>
-  request<string>(`/api/jobs/${enc(jobId)}/context-pack`);
+export const getContextPack = (jobId: string, confirmConfidential = false) =>
+  request<string>(
+    `/api/jobs/${enc(jobId)}/context-pack${confirmConfidential ? '?confirm_confidential=true' : ''}`
+  );
 
 export const importJobResult = (
   jobId: string,

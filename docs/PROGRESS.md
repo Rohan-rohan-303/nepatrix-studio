@@ -188,7 +188,7 @@
 
 **Decisions / limitations**
 - T2.1 scope covers the backend jobs/results contract, git optimistic locking, context-pack export/import, review/diff, and FastAPI endpoints. The SvelteKit Jobs & Results review UI pages are not yet built.
-- `confidential` error class is defined in `studio/jobs/errors.py` but automatic confidentiality filtering before export/API dispatch is not yet enforced.
+- `confidential` error class is defined in `studio/jobs/errors.py`; initial export/API dispatch did not enforce it (enforced in the review-hardening entry below).
 - `accept_result` currently auto-writes versioned files for `script.v1.json` jobs only; other job output schemas (`shotlist.v1`, `transcript.v1`, `edit_plan.v1`, etc.) record `review.status = "accepted"` with `accepted_path: null` until their schemas/handlers exist.
 - Unverified factual claim tagging in results (§7.4 step 5) is not implemented yet.
 - `ffmpeg`/`ffprobe` remain unavailable on this machine, so media metadata fields stay `null`.
@@ -264,4 +264,30 @@
 - `ffmpeg`/`ffprobe` are not installed on this machine, so `preview.mp4` rendering and decode-based frame-count verification against real video files are deferred until installed.
 - `timeline.fcpxml` export is explicitly "later" per §14.3 and not included yet.
 - Assembly FastAPI endpoints (`/api/assembly/{slug}/build`, `/api/assembly/{slug}/export`) and SvelteKit Assembly tab are not wired yet.
+- No paid services, model calls, publishing, or token commits.
+
+
+## 2026-12-25 — T2.1 review hardening (post-audit fixes)
+
+**Built**
+- Enforced the §15 confidential-story gate on context-pack export:
+  - `render_context_pack(..., confirm_confidential=False)` raises `ConfidentialContentError` for confidential stories.
+  - `GET /api/jobs/{job_id}/context-pack?confirm_confidential=true` is required to override.
+  - Jobs UI shows an explicit confirmation prompt and only retries with the confirm flag after user approval.
+- Context-pack prompt templates now substitute `{{param}}` placeholders from `job.params`; all prompt/input/schema paths resolve safely inside the data repo.
+- Result review fixes:
+  - Rejecting an already accepted result now returns 409 instead of overwriting review state.
+  - Invalid script results with an existing script version render a JSON diff instead of crashing the diff endpoint.
+  - Invalid edited output is persisted with `rejected:schema`; accepting a script result requires a valid story reference and existing story.
+- Added regression tests in `tests/test_jobs.py`, `tests/test_api_jobs.py`, and `web/src/lib/components/JobsView.test.ts`.
+
+**Tests**
+- `nepatrix-studio`: `python -m pytest -q` → `138 passed in 139.03s`.
+- `web`: `npm test` → `58 passed` across 12 files; `npm run check` → 0 errors/0 warnings; `npm run build` → success.
+- `nepatrix-data`: `python -m pytest -q` → `69 passed`; `python scripts/validate_json.py` → all mapped JSON valid.
+
+**Remaining limitations (unchanged)**
+- Unverified factual claim tagging (§7.4 step 5) is not implemented.
+- T2.2 Kaggle notebook uses a placeholder transcription handler; live Kaggle/HF execution was not run.
+- T3.1 preview rendering and decode-based frame verification require `ffmpeg`/`ffprobe` (not installed); Assembly API/UI endpoints are not wired yet.
 - No paid services, model calls, publishing, or token commits.
