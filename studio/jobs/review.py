@@ -19,6 +19,7 @@ from ..core.scripts import (
     version_label,
 )
 from ..sync.git import GitRepo
+from .claims import compute_claims
 from .errors import (
     JobValidationError,
     ResultConflictError,
@@ -206,6 +207,10 @@ def accept_result(
     updated_result = dict(result)
     if edited_output is not None:
         updated_result["output"] = candidate
+    if edited_output is not None or "claims" not in result:
+        updated_result["claims"] = compute_claims(
+            config, job, candidate, existing=result.get("claims")
+        )
     updated_result["review"] = {
         "status": "accepted",
         "reason": None,
@@ -263,9 +268,61 @@ def reject_result(
     return updated_result, reopened_job
 
 
+def update_claim_verified(
+    config: Config,
+    job_id: str,
+    claim_id: str,
+    *,
+    verified: bool,
+    git: GitRepo | None = None,
+) -> dict[str, Any]:
+    """Mark one factual claim in a stored result as checked or unchecked."""
+    result, res_path = load_result(config, job_id)
+    claims = [dict(item) for item in (result.get("claims") or [])]
+    target: dict[str, Any] | None = None
+    for item in claims:
+        if item.get("id") == claim_id:
+            target = item
+            break
+    if target is None:
+        raise ResultNotFoundError(
+            f"Claim not found in result for job {job_id}: {claim_id}"
+        )
+
+    target["status"] = "verified" if verified else "unverified"
+    if verified:
+        target["verified_at"] = utc_now_iso()
+    else:
+        target.pop("verified_at", None)
+
+    updated = dict(result)
+    updated["claims"] = claims
+    try:
+        validate_with_schema(
+            updated, config.data_dir / "schemas" / "result.v1.json"
+        )
+    except SchemaValidationError as exc:
+        raise ResultValidationError(
+            f"Result for job {job_id} does not match result.v1.json: {exc}",
+            errors=exc.errors,
+        ) from exc
+
+    atomic_write_json(res_path, updated)
+    update_result_if_indexed(config, updated, result_rel_path(job_id))
+
+    repo = git if git is not None else GitRepo(config.data_dir)
+    if repo.is_repo():
+        repo.commit_paths(
+            [res_path],
+            f"claims {job_id}: {claim_id} {'verified' if verified else 'unverified'}",
+        )
+    return updated
+
+
 __all__ = [
     "accept_result",
     "compute_result_diff",
     "load_result",
     "reject_result",
+    "update_claim_verified",
 ]

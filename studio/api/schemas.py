@@ -141,3 +141,7 @@ class ResultAcceptRequest(APIModel):
 class ResultRejectRequest(APIModel):
     reason: str = Field(..., min_length=1)
     reopen: bool = False
+
+
+class ClaimUpdateRequest(APIModel):
+    verified: bool

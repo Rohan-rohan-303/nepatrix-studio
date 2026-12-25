@@ -238,3 +238,12 @@ export const rejectResult = (jobId: string, reason: string, reopen = false) =>
       body: JSON.stringify({ reason, reopen })
     }
   );
+
+export const setClaimVerified = (jobId: string, claimId: string, verified: boolean) =>
+  request<{ result: JobResult }>(
+    `/api/results/${enc(jobId)}/claims/${enc(claimId)}`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ verified })
+    }
+  );

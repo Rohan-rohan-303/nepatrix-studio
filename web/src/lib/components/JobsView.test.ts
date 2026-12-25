@@ -219,6 +219,57 @@ describe('JobsView', () => {
     ).toBe(true);
   });
 
+  it('tags unverified claims and lets a reviewer check them off', async () => {
+    const job = makeJob({ id: 'job-claims', status: 'done' });
+    const result = {
+      job_id: 'job-claims',
+      schema: 'result.v1' as const,
+      runner: 'chat:gemini',
+      model: 'gemini',
+      produced_at: '2026-12-25T01:00:00Z',
+      output: { text: 'Momo shop opened in 2024.' },
+      artifacts: [],
+      cost: { npr: 0 },
+      claims: [
+        { id: 'claim_abc123', text: 'Momo shop opened in 2024.', status: 'unverified' as const }
+      ]
+    };
+    const detail: JobDetail = { job, result, diff: null };
+    const fetchMock = mockFetch((url, init) => {
+      if (url === '/api/jobs/job-claims') return jsonResponse(detail);
+      if (url === '/api/results/job-claims/claims/claim_abc123' && init?.method === 'POST') {
+        return jsonResponse({
+          result: {
+            ...result,
+            claims: [
+              {
+                ...result.claims[0],
+                status: 'verified',
+                verified_at: '2026-12-25T02:00:00Z'
+              }
+            ]
+          }
+        });
+      }
+      return jsonResponse({ detail: `unexpected ${url}` }, 500);
+    });
+
+    const { getByTestId, getByRole } = render(JobsView, {
+      props: { jobs: [job], stories: [makeStory()] }
+    });
+
+    await fireEvent.click(getByTestId('job-row'));
+    await waitFor(() => expect(getByTestId('claims-summary').textContent).toContain('1 unverified'));
+    expect(getByTestId('claim-row').textContent).toContain('Momo shop opened in 2024.');
+
+    await fireEvent.click(getByRole('button', { name: 'Mark checked' }));
+    await waitFor(() => expect(getByTestId('claims-summary').textContent).toContain('all checked'));
+    const call = fetchMock.calls.find(
+      (c) => c.url === '/api/results/job-claims/claims/claim_abc123' && c.init?.method === 'POST'
+    );
+    expect(bodyOf(call)).toEqual({ verified: true });
+  });
+
   it('creates a new job from the modal', async () => {
     const fetchMock = mockFetch((url, init) => {
       if (url === '/api/jobs' && init?.method === 'POST') {

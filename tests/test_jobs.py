@@ -33,6 +33,7 @@ from studio.jobs import (
     render_context_pack,
     reopen_job,
     submit_job,
+    update_claim_verified,
 )
 from studio.sync import engine
 from studio.sync.git import GitRepo
@@ -357,6 +358,26 @@ def test_import_result_valid_and_rejected_schema(workspace):
     assert valid_ok is True
     assert done_job["status"] == "done"
     assert ok_result["runner"] == "chat:free-frontier"
+    assert ok_result["claims"]
+    assert all(item["status"] == "unverified" for item in ok_result["claims"])
+
+    job_invalid_claims = create_job(
+        workspace.config, job_type="script.draft", story="momo-ad"
+    )
+    _j, invalid_claims_result, valid_claims = import_result_text(
+        workspace.config,
+        job_invalid_claims["id"],
+        '{"platform": "tiktok", "uncertain": ["Price is unknown."]}',
+        model="gemini-chat",
+    )
+    assert valid_claims is False
+    assert invalid_claims_result["claims"] == [
+        {
+            "id": invalid_claims_result["claims"][0]["id"],
+            "text": "Price is unknown.",
+            "status": "unverified",
+        }
+    ]
 
 
 def test_accept_with_diff_writes_next_version_and_reject_reopens(workspace):
@@ -420,3 +441,65 @@ def test_accept_with_diff_writes_next_version_and_reject_reopens(workspace):
     assert reopened is not None and reopened["status"] == "open"
     stored_result, _ = load_result(workspace.config, job2["id"])
     assert stored_result["review"]["status"] == "rejected"
+
+
+def test_claims_tag_new_script_sentences_and_preserve_verification(workspace):
+    story_dir = _seed_story(workspace.data)
+    (story_dir / "facts.md").write_text(
+        "- Momo shop opened in 2024.\n", encoding="utf-8"
+    )
+    job = create_job(workspace.config, job_type="script.draft", story="momo-ad")
+    script = _sample_script(
+        "Momo shop opened in 2024. नयाँ दाबी: ममोको मूल्य २०० रुपैयाँ हो।"
+    )
+    script["uncertain"] = ["Exact opening date is unconfirmed."]
+    claim_job(workspace.config, job["id"], "agent:test", push=False)
+    _done, result = submit_job(
+        workspace.config,
+        job["id"],
+        runner="agent:test",
+        model="free-model",
+        output=script,
+        push=False,
+    )
+
+    by_text = {item["text"]: item for item in result["claims"]}
+    assert "Momo shop opened in 2024." not in by_text
+    assert "नयाँ दाबी: ममोको मूल्य २०० रुपैयाँ हो।" in by_text
+    assert "Exact opening date is unconfirmed." in by_text
+    assert all(item["status"] == "unverified" for item in result["claims"])
+
+    new_claim = by_text["नयाँ दाबी: ममोको मूल्य २०० रुपैयाँ हो।"]
+    verified = update_claim_verified(
+        workspace.config, job["id"], new_claim["id"], verified=True
+    )
+    checked = next(item for item in verified["claims"] if item["id"] == new_claim["id"])
+    assert checked["status"] == "verified"
+    assert checked["verified_at"]
+
+    # Acceptance recomputes claims for edited text but keeps checks on unchanged text.
+    edited = dict(script)
+    edited["hook"] = "नयाँ हुक"
+    accepted, accepted_path = accept_result(
+        workspace.config, job["id"], edited_output=edited
+    )
+    assert accepted_path == "stories/momo-ad/scripts/script.v1.json"
+    accepted_checked = next(
+        item for item in accepted["claims"] if item["text"] == new_claim["text"]
+    )
+    assert accepted_checked["status"] == "verified"
+    assert accepted_checked["verified_at"] == checked["verified_at"]
+
+    # Unchecking clears the timestamp and survives reload.
+    unchecked = update_claim_verified(
+        workspace.config, job["id"], new_claim["id"], verified=False
+    )
+    unchecked_claim = next(
+        item for item in unchecked["claims"] if item["id"] == new_claim["id"]
+    )
+    assert unchecked_claim["status"] == "unverified"
+    assert "verified_at" not in unchecked_claim
+    reloaded, _ = load_result(workspace.config, job["id"])
+    assert next(
+        item for item in reloaded["claims"] if item["id"] == new_claim["id"]
+    )["status"] == "unverified"

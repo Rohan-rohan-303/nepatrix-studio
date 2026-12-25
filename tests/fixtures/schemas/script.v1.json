@@ -55,6 +55,13 @@
       "type": "number",
       "minimum": 0
     },
+    "uncertain": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
     "based_on": {
       "oneOf": [
         {"type": "string", "minLength": 1},

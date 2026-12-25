@@ -11,6 +11,7 @@ from ..core.files import atomic_write_json, utc_now_iso
 from ..core.index import update_job_if_indexed, update_result_if_indexed
 from ..core.schemas import SchemaValidationError, validate_with_schema
 from ..sync.git import GitConflictError, GitError, GitRepo
+from .claims import compute_claims
 from .errors import (
     JobConflictError,
     JobPushError,
@@ -185,6 +186,7 @@ def submit_job(
         "artifacts": list(artifacts or []),
         "cost": {"npr": float(cost_npr)},
         "notes": notes,
+        "claims": compute_claims(config, job, output),
     }
     try:
         validate_with_schema(

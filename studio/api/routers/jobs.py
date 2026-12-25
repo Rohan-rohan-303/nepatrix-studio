@@ -22,10 +22,12 @@ from ...jobs import (
     render_context_pack,
     reopen_job,
     submit_job,
+    update_claim_verified,
 )
 from ...jobs.errors import ResultNotFoundError
 from ..deps import AppState, get_state
 from ..schemas import (
+    ClaimUpdateRequest,
     JobClaimRequest,
     JobCreate,
     JobFailRequest,
@@ -310,3 +312,32 @@ def post_reject_result(
         {"job_id": job_id, "reason": body.reason, "reopened": reopened_job is not None},
     )
     return {"result": result, "job": reopened_job}
+
+
+@router.post("/results/{job_id}/claims/{claim_id}")
+def post_update_claim(
+    job_id: str,
+    claim_id: str,
+    body: ClaimUpdateRequest,
+    app_state: AppState = Depends(get_state),
+) -> dict[str, Any]:
+    config = app_state.config()
+    try:
+        result = update_claim_verified(
+            config, job_id, claim_id, verified=body.verified
+        )
+    except JobError as exc:
+        _raise_job_http(exc)
+    unverified = sum(
+        1 for item in result.get("claims", []) if item.get("status") == "unverified"
+    )
+    app_state.broker.publish(
+        "result.claims_updated",
+        {
+            "job_id": job_id,
+            "claim_id": claim_id,
+            "verified": body.verified,
+            "unverified_count": unverified,
+        },
+    )
+    return {"result": result}

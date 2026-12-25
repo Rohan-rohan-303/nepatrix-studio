@@ -95,7 +95,23 @@ def test_api_jobs_end_to_end_and_events(workspace, fake_hf):
         },
     )
     assert resp.status_code == 200
-    assert resp.json()["job"]["status"] == "done"
+    submitted = resp.json()
+    assert submitted["job"]["status"] == "done"
+    claims = submitted["result"]["claims"]
+    assert claims and claims[0]["status"] == "unverified"
+
+    # Check a factual claim off; unknown claims are 404.
+    claim_id = claims[0]["id"]
+    resp = client.post(
+        f"/api/results/{job_id}/claims/{claim_id}", json={"verified": True}
+    )
+    assert resp.status_code == 200
+    assert resp.json()["result"]["claims"][0]["status"] == "verified"
+    assert resp.json()["result"]["claims"][0]["verified_at"]
+    missing_claim = client.post(
+        f"/api/results/{job_id}/claims/claim_missing", json={"verified": True}
+    )
+    assert missing_claim.status_code == 404
 
     # Get job + result + diff
     resp = client.get(f"/api/jobs/{job_id}")

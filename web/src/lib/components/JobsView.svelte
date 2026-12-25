@@ -7,7 +7,8 @@
     getJob,
     importJobResult,
     rejectResult,
-    reopenJob
+    reopenJob,
+    setClaimVerified
   } from '../api';
   import { formatDateTime } from '../format';
   import { addToast } from '../toasts';
@@ -52,6 +53,7 @@
   let detailLoading = false;
   let actionError = '';
   let busy = false;
+  let claimBusyId: string | null = null;
 
   // Context pack
   let contextPack = '';
@@ -79,6 +81,8 @@
   let createError = '';
 
   $: availableTypes = Array.from(new Set(localJobs.map((j) => j.type))).sort();
+  $: unverifiedClaimsCount =
+    detail?.result?.claims?.filter((claim) => claim.status === 'unverified').length ?? 0;
 
   $: filteredJobs = localJobs.filter((job) => {
     if (stateFilter !== 'all' && job.status !== stateFilter) return false;
@@ -287,6 +291,21 @@
       actionError = error instanceof ApiError ? error.message : 'Could not reject result.';
     } finally {
       busy = false;
+    }
+  }
+
+  async function handleToggleClaim(claimId: string, verified: boolean) {
+    if (!selectedId || !detail) return;
+    actionError = '';
+    claimBusyId = claimId;
+    try {
+      const res = await setClaimVerified(selectedId, claimId, verified);
+      detail = { ...detail, result: res.result };
+      addToast(verified ? 'Claim marked checked' : 'Claim marked unverified');
+    } catch (error) {
+      actionError = error instanceof ApiError ? error.message : 'Could not update claim.';
+    } finally {
+      claimBusyId = null;
     }
   }
 
@@ -523,6 +542,60 @@
 
               {#if detail.diff}
                 <ScriptDiff diff={detail.diff} />
+              {/if}
+
+              {#if result.claims?.length}
+                <div class="space-y-2 rounded-lg border border-nep-line bg-nep-bg/50 p-3" data-testid="claims-panel">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <h4 class="text-xs font-bold uppercase tracking-wider text-nep-muted">
+                      Factual claims
+                    </h4>
+                    <span
+                      class="rounded-full border px-2 py-0.5 text-[11px] font-semibold {unverifiedClaimsCount > 0
+                        ? 'border-nep-amber/40 bg-nep-amber/10 text-nep-amber'
+                        : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'}"
+                      data-testid="claims-summary"
+                    >
+                      {unverifiedClaimsCount > 0 ? `${unverifiedClaimsCount} unverified` : 'all checked'}
+                    </span>
+                  </div>
+                  <ul class="space-y-2">
+                    {#each result.claims as claim (claim.id)}
+                      <li
+                        class="flex flex-wrap items-start justify-between gap-2 rounded-lg border px-2.5 py-2 text-xs {claim.status === 'unverified'
+                          ? 'border-nep-amber/40 bg-nep-amber/5'
+                          : 'border-emerald-500/30 bg-emerald-500/5'}"
+                        data-testid="claim-row"
+                      >
+                        <div class="min-w-0 flex-1 space-y-1">
+                          <p class="text-nep-text">{claim.text}</p>
+                          <span
+                            class="inline-block rounded-full border px-1.5 py-0.5 text-[10px] font-semibold uppercase {claim.status === 'unverified'
+                              ? 'border-nep-amber/40 text-nep-amber'
+                              : 'border-emerald-500/40 text-emerald-300'}"
+                          >
+                            {claim.status}
+                          </span>
+                          {#if claim.verified_at}
+                            <span class="ml-1 text-[10px] text-nep-muted">checked {formatDateTime(claim.verified_at)}</span>
+                          {/if}
+                        </div>
+                        <button
+                          type="button"
+                          class="nep-button px-2 py-1 text-[11px]"
+                          disabled={claimBusyId === claim.id}
+                          on:click={() => handleToggleClaim(claim.id, claim.status !== 'verified')}
+                        >
+                          {claimBusyId === claim.id
+                            ? 'Saving…'
+                            : claim.status === 'verified'
+                              ? 'Mark unverified'
+                              : 'Mark checked'}
+                        </button>
+                      </li>
+                    {/each}
+                  </ul>
+                </div>
               {/if}
 
               {#if result.review?.status !== 'accepted'}

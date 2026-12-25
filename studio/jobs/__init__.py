@@ -37,6 +37,7 @@ from .review import (
     compute_result_diff,
     load_result,
     reject_result,
+    update_claim_verified,
 )
 
 __all__ = [
@@ -67,5 +68,6 @@ __all__ = [
     "render_context_pack",
     "reopen_job",
     "submit_job",
+    "update_claim_verified",
     "validate_output_against_job",
 ]

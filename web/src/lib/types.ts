@@ -192,7 +192,15 @@ export interface JobResult {
   artifacts: { sha256: string; path: string; ai_generated: boolean }[];
   cost: { npr: number };
   notes?: string | null;
+  claims?: ResultClaim[];
   review?: JobResultReview;
+}
+
+export interface ResultClaim {
+  id: string;
+  text: string;
+  status: 'unverified' | 'verified';
+  verified_at?: string | null;
 }
 
 export interface JobDetail {

@@ -14,6 +14,7 @@ export const SSE_EVENT_TYPES = [
   'result.imported',
   'result.accepted',
   'result.rejected',
+  'result.claims_updated',
   'storage.push',
   'storage.pull',
   'storage.offload',
@@ -59,6 +60,10 @@ export function describeEvent(type: string, data: Record<string, unknown>): stri
       return `Result accepted (${String(data.job_id ?? '')})`;
     case 'result.rejected':
       return `Result rejected (${String(data.job_id ?? '')})`;
+    case 'result.claims_updated':
+      return data.verified === false
+        ? `Claim marked unverified (${String(data.claim_id ?? '')})`
+        : `Claim checked (${String(data.claim_id ?? '')})`;
     case 'sync.completed':
       return `Sync completed (${String(data.entries ?? 0)} assets, ${String(data.results ?? 0)} results)`;
     case 'sync.failed':

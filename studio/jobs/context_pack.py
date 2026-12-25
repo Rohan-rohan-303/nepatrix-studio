@@ -12,6 +12,7 @@ from ..core.files import atomic_write_json, read_json, utc_now_iso
 from ..core.index import update_result_if_indexed
 from ..core.schemas import SchemaValidationError, validate_with_schema
 from ..sync.git import GitRepo
+from .claims import compute_claims
 from .errors import (
     ConfidentialContentError,
     JobConflictError,
@@ -235,6 +236,7 @@ def import_result_text(
             "artifacts": [],
             "cost": {"npr": 0},
             "notes": notes,
+            "claims": compute_claims(config, job, parsed_output),
             "review": {
                 "status": "rejected:schema",
                 "reason": "Output failed schema validation",
