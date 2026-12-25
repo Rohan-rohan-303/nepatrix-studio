@@ -37,6 +37,7 @@ JOB_TYPES = (
 DEFAULT_OUTPUT_SCHEMAS = {
     "script.draft": "schemas/script.v1.json",
     "script.adapt": "schemas/script.v1.json",
+    "asr.transcribe": "schemas/transcript.v1.json",
 }
 
 

@@ -124,6 +124,15 @@ def test_create_job_derives_inputs_and_indexes(workspace):
     assert (workspace.data / "jobs" / "open" / f"{job['id']}.json").is_file()
     assert len(list_jobs(workspace.config)) == 1
 
+    asr_job = create_job(
+        workspace.config,
+        job_type="asr.transcribe",
+        story="momo-ad",
+        inputs=[{"kind": "text", "name": "narration_notes", "ref": "stories/momo-ad/facts.md"}],
+        params={"language": "ne"},
+    )
+    assert asr_job["output_schema"] == "schemas/transcript.v1.json"
+
 
 def test_create_job_auto_pushes_blob_input_and_fails_safely(workspace, fake_hf):
     _seed_story(workspace.data)

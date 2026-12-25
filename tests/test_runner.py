@@ -235,3 +235,7 @@ def test_kaggle_example_notebook_is_valid_json():
     joined = "\n".join("".join(cell["source"]) for cell in nb["cells"])
     assert "RUN_MODE" in joined
     assert "UserSecretsClient" in joined
+    assert "faster-whisper" in joined
+    assert "load_whisper_model" in joined
+    assert "transcribe_audio" in joined
+    assert "placeholder" not in joined.lower()
