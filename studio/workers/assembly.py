@@ -11,14 +11,18 @@ Rules enforced:
 from __future__ import annotations
 
 import math
+import os
 import re
 import shutil
+import subprocess
+import tempfile
 from fractions import Fraction
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from ..core.config import Config
 from ..core.files import atomic_write_json, atomic_write_text, utc_now_iso
+from ..core.schemas import SchemaValidationError, validate_with_schema
 
 EDIT_PLAN_RE = re.compile(r"^edit_plan\.v([1-9][0-9]*)\.json$")
 SUPPORTED_FPS = (24, 25, 30, 50, 60)
@@ -42,6 +46,40 @@ class UnsupportedTimebaseError(AssemblyError):
 
 class MissingMediaError(AssemblyError):
     """Raised when strict mode encounters missing media."""
+
+
+class PreviewRenderError(AssemblyError):
+    """Raised when ffmpeg cannot render or mux the rough-cut preview."""
+
+
+class PreviewVerificationError(PreviewRenderError):
+    """Raised when a rendered preview fails decode-based verification."""
+
+
+def find_ffmpeg() -> str | None:
+    """Locate ffmpeg via env overrides, PATH, or the optional imageio-ffmpeg wheel."""
+    for env_name in ("NEPATRIX_FFMPEG", "FFMPEG_BINARY", "FFMPEG"):
+        value = (os.environ.get(env_name) or "").strip()
+        if not value:
+            continue
+        candidate = Path(value)
+        if candidate.is_file():
+            return str(candidate)
+        resolved = shutil.which(value)
+        if resolved:
+            return resolved
+    found = shutil.which("ffmpeg")
+    if found:
+        return found
+    try:
+        import imageio_ffmpeg  # type: ignore
+
+        exe = imageio_ffmpeg.get_ffmpeg_exe()
+        if exe and Path(exe).is_file():
+            return str(exe)
+    except Exception:
+        pass
+    return None
 
 
 def _parse_rate(value: Any) -> Fraction | None:
@@ -233,6 +271,7 @@ def validate_shotlist(shotlist: dict[str, Any], *, fps: int) -> list[dict[str, A
                 "segment_id": shot.get("segment_id"),
                 "beat": shot.get("beat"),
                 "asset": shot.get("asset"),
+                "kind": shot.get("kind"),
                 "src_in": src_in,
                 "src_out": src_out,
                 "description": str(shot.get("description") or "").strip(),
@@ -310,6 +349,7 @@ def build_edit_plan(
                     "shot_id": None,
                     "source": None,
                     "status": "missing",
+                    "kind": None,
                     "src_in": 0,
                     "src_out": duration,
                     "rec_in": rec_in,
@@ -347,6 +387,8 @@ def build_edit_plan(
         src_in = shot["src_in"]
         # Picture matches exact speech duration (never stretch speech).
         src_out = src_in + duration
+        raw_kind = shot.get("kind")
+        kind = raw_kind if raw_kind in ("own", "library", "stock", "ai") else None
         clips.append(
             {
                 "id": f"clip_{idx + 1:03d}",
@@ -354,6 +396,7 @@ def build_edit_plan(
                 "shot_id": shot["id"],
                 "source": source_path,
                 "status": status,
+                "kind": kind,
                 "src_in": src_in,
                 "src_out": src_out,
                 "rec_in": rec_in,
@@ -430,6 +473,364 @@ def render_missing_shots_md(
     return "\n".join(lines).rstrip() + "\n"
 
 
+def _resolve_media_file(media_dir: Path | None, value: str | None) -> Path | None:
+    if media_dir is None or value is None:
+        return None
+    raw = str(value).strip()
+    if not raw:
+        return None
+    normalized = raw.replace("\\", "/")
+    if normalized.startswith("/") or re.match(r"^[A-Za-z]:", normalized):
+        raise PreviewRenderError(f"Media path must be relative to the media directory: {value!r}")
+    pure = PurePosixPath(normalized)
+    if any(part == ".." for part in pure.parts):
+        raise PreviewRenderError(f"Media path must not contain '..': {value!r}")
+    root = Path(media_dir).resolve()
+    target = root.joinpath(*pure.parts).resolve()
+    try:
+        target.relative_to(root)
+    except ValueError as exc:
+        raise PreviewRenderError(f"Media path escapes the media directory: {value!r}") from exc
+    return target
+
+
+def _run_ffmpeg(ffmpeg: str, args: list[str], label: str) -> None:
+    command = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", *args]
+    try:
+        proc = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=120,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise PreviewRenderError(f"{label} failed to run ffmpeg: {exc}") from exc
+    if proc.returncode != 0:
+        message = (proc.stderr or proc.stdout or "").strip()
+        raise PreviewRenderError(
+            f"{label} failed: {message[:800] or 'ffmpeg exited with an error'}"
+        )
+
+
+def verify_preview_frames(
+    preview_path: Path,
+    *,
+    expected_frames: int,
+    width: int,
+    height: int,
+    ffmpeg: str | None = None,
+) -> int:
+    """Decode every video frame of a preview and verify its frame count."""
+    if width <= 0 or height <= 0:
+        raise InvalidRangeError(f"Invalid preview dimensions: {width}x{height}")
+    exe = ffmpeg or find_ffmpeg()
+    if exe is None:
+        raise PreviewRenderError("ffmpeg is unavailable; cannot decode preview frames")
+    path = Path(preview_path)
+    if not path.is_file():
+        raise PreviewVerificationError(f"Preview file not found: {path}")
+
+    frame_size = width * height
+    command = [
+        exe,
+        "-v",
+        "error",
+        "-i",
+        str(path),
+        "-map",
+        "0:v:0",
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        "gray",
+        "-",
+    ]
+    with tempfile.TemporaryFile() as err_file:
+        try:
+            proc = subprocess.Popen(
+                command, stdout=subprocess.PIPE, stderr=err_file
+            )
+        except OSError as exc:
+            raise PreviewRenderError(f"Could not decode preview: {exc}") from exc
+        total_bytes = 0
+        assert proc.stdout is not None
+        while True:
+            chunk = proc.stdout.read(1024 * 1024)
+            if not chunk:
+                break
+            total_bytes += len(chunk)
+        returncode = proc.wait(timeout=120)
+        err_file.seek(0)
+        message = err_file.read().decode("utf-8", "replace").strip()
+    if returncode != 0:
+        raise PreviewVerificationError(
+            f"Could not decode preview frames: {message[:800] or 'ffmpeg decode failed'}"
+        )
+    if frame_size <= 0 or total_bytes % frame_size != 0:
+        raise PreviewVerificationError(
+            f"Decoded preview bytes ({total_bytes}) are not a whole number of {width}x{height} frames"
+        )
+    frames = total_bytes // frame_size
+    if frames != expected_frames:
+        raise PreviewVerificationError(
+            f"Decoded {frames} frames from preview but edit plan expects {expected_frames}"
+        )
+    return frames
+
+
+def verify_preview_audio(preview_path: Path, *, ffmpeg: str | None = None) -> bool:
+    """Return True if the preview contains a decodable audio stream."""
+    exe = ffmpeg or find_ffmpeg()
+    if exe is None:
+        return False
+    command = [
+        exe,
+        "-v",
+        "error",
+        "-i",
+        str(preview_path),
+        "-map",
+        "0:a:0",
+        "-vn",
+        "-f",
+        "null",
+        "-",
+    ]
+    try:
+        proc = subprocess.run(command, capture_output=True, timeout=120)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return proc.returncode == 0
+
+
+def render_preview_mp4(
+    edit_plan: dict[str, Any],
+    *,
+    media_dir: Path | None,
+    output_path: Path,
+    narration_path: str | None = None,
+    width: int = 640,
+    height: int = 360,
+    ffmpeg: str | None = None,
+) -> dict[str, Any]:
+    """Render the rough-cut preview, muxing narration, then verify decoded frames."""
+    fps = int(edit_plan["fps"])
+    total_frames = int(edit_plan["total_frames"])
+    if fps not in SUPPORTED_FPS:
+        raise UnsupportedTimebaseError(f"Unsupported fps: {fps}")
+    if width <= 0 or height <= 0:
+        raise InvalidRangeError(f"Invalid preview dimensions: {width}x{height}")
+    if total_frames <= 0:
+        raise InvalidRangeError("Cannot render a preview with an empty timeline")
+    if media_dir is None:
+        raise PreviewRenderError("media_dir is required to render a preview")
+    exe = ffmpeg or find_ffmpeg()
+    if exe is None:
+        raise PreviewRenderError("ffmpeg is unavailable")
+
+    output_path = Path(output_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    narration_rel = narration_path if narration_path is not None else edit_plan.get("narration")
+    narration_file: Path | None = None
+    if narration_rel:
+        narration_file = _resolve_media_file(media_dir, str(narration_rel))
+        if narration_file is None or not narration_file.is_file():
+            raise PreviewRenderError(f"Narration audio not found: {narration_rel}")
+
+    segments: list[dict[str, Any]] = []
+    cursor = 0
+    for clip in edit_plan.get("clips") or []:
+        rec_in = int(clip["rec_in"])
+        rec_out = int(clip["rec_out"])
+        duration = rec_out - rec_in
+        if duration <= 0:
+            raise InvalidRangeError(
+                f"Clip {clip.get('id')} has non-positive duration: {duration}"
+            )
+        if rec_in < cursor:
+            raise InvalidRangeError(
+                f"Clip {clip.get('id')} overlaps previous clip at frame {rec_in} < {cursor}"
+            )
+        if rec_in > cursor:
+            segments.append({"kind": "gap", "duration": rec_in - cursor})
+            cursor = rec_in
+        if clip.get("status") == "ready" and clip.get("source"):
+            source_file = _resolve_media_file(media_dir, str(clip["source"]))
+            if source_file is None or not source_file.is_file():
+                raise PreviewRenderError(
+                    f"Media source not found for clip {clip.get('id')}: {clip['source']}"
+                )
+            segments.append(
+                {
+                    "kind": "clip",
+                    "duration": duration,
+                    "source": source_file,
+                    "src_in": int(clip.get("src_in", 0)),
+                }
+            )
+        else:
+            segments.append({"kind": "black", "duration": duration})
+        cursor = rec_out
+    if cursor > total_frames:
+        raise InvalidRangeError(
+            f"Edit plan clips end at frame {cursor}, beyond total_frames {total_frames}"
+        )
+    if cursor < total_frames:
+        segments.append({"kind": "gap", "duration": total_frames - cursor})
+    if sum(int(seg["duration"]) for seg in segments) != total_frames:
+        raise InvalidRangeError("Preview segments do not sum to edit plan total_frames")
+
+    with tempfile.TemporaryDirectory(prefix=".preview-", dir=output_path.parent) as tmp:
+        tmp_path = Path(tmp)
+        concat_lines: list[str] = []
+        for idx, segment in enumerate(segments):
+            duration = int(segment["duration"])
+            duration_sec = duration / fps
+            segment_path = tmp_path / f"seg_{idx:04d}.mp4"
+            if segment["kind"] == "clip":
+                src_in_sec = int(segment["src_in"]) / fps
+                vf = (
+                    f"fps={fps},"
+                    f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
+                    f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black,"
+                    f"tpad=stop_mode=clone:stop_duration={duration_sec + 1.0:.6f},"
+                    "setsar=1,format=yuv420p"
+                )
+                args = [
+                    "-ss",
+                    f"{src_in_sec:.6f}",
+                    "-i",
+                    str(segment["source"]),
+                    "-frames:v",
+                    str(duration),
+                    "-an",
+                    "-vf",
+                    vf,
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "ultrafast",
+                    "-crf",
+                    "28",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-r",
+                    str(fps),
+                    str(segment_path),
+                ]
+            else:
+                args = [
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    f"color=c=black:s={width}x{height}:r={fps}:d={duration_sec + 0.1:.6f}",
+                    "-frames:v",
+                    str(duration),
+                    "-an",
+                    "-vf",
+                    "format=yuv420p",
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "ultrafast",
+                    "-crf",
+                    "28",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-r",
+                    str(fps),
+                    str(segment_path),
+                ]
+            _run_ffmpeg(exe, args, f"Render preview segment {idx + 1}")
+            escaped = str(segment_path).replace("\\", "/").replace("'", "'\\''")
+            concat_lines.append(f"file '{escaped}'")
+
+        concat_list = tmp_path / "concat.txt"
+        concat_list.write_text("\n".join(concat_lines) + "\n", encoding="utf-8")
+        if output_path.exists():
+            output_path.unlink()
+        total_seconds = total_frames / fps
+        if narration_file is not None:
+            mux_args = [
+                "-f",
+                "concat",
+                "-safe",
+                "0",
+                "-i",
+                str(concat_list),
+                "-i",
+                str(narration_file),
+                "-map",
+                "0:v:0",
+                "-map",
+                "1:a:0",
+                "-c:v",
+                "copy",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "128k",
+                "-t",
+                f"{total_seconds:.6f}",
+                "-movflags",
+                "+faststart",
+                str(output_path),
+            ]
+        else:
+            mux_args = [
+                "-f",
+                "concat",
+                "-safe",
+                "0",
+                "-i",
+                str(concat_list),
+                "-c:v",
+                "copy",
+                "-an",
+                "-movflags",
+                "+faststart",
+                str(output_path),
+            ]
+        _run_ffmpeg(exe, mux_args, "Mux preview video")
+
+    try:
+        frames = verify_preview_frames(
+            output_path,
+            expected_frames=total_frames,
+            width=width,
+            height=height,
+            ffmpeg=exe,
+        )
+        audio_verified = False
+        if narration_file is not None:
+            audio_verified = verify_preview_audio(output_path, ffmpeg=exe)
+            if not audio_verified:
+                raise PreviewVerificationError(
+                    "Preview was rendered but its narration audio stream could not be decoded"
+                )
+    except PreviewRenderError:
+        try:
+            output_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+    return {
+        "preview_path": output_path,
+        "preview_status": "rendered" if narration_file is not None else "rendered:silent",
+        "preview_width": width,
+        "preview_height": height,
+        "preview_frames": frames,
+        "preview_expected_frames": total_frames,
+        "preview_frame_check": "ok",
+        "preview_audio": narration_file is not None,
+        "preview_audio_verified": audio_verified,
+    }
+
+
 def _next_edit_plan_path(output_dir: Path) -> tuple[int, Path]:
     max_num = 0
     if output_dir.is_dir():
@@ -448,8 +849,13 @@ def write_assembly_outputs(
     transcript: dict[str, Any],
     missing_shots: list[dict[str, Any]],
     title: str = "NEPATRIX_ROUGH_CUT",
+    media_dir: Path | None = None,
+    narration_path: str | None = None,
+    render_preview: bool = True,
+    preview_size: tuple[int, int] = (640, 360),
+    ffmpeg: str | None = None,
 ) -> dict[str, Any]:
-    """Write versioned ``edit_plan.vN.json``, ``cuts.edl``, ``subs.srt``, and ``missing_shots.md``."""
+    """Write versioned plan/EDL/SRT/missing list and optionally render ``preview.mp4``."""
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -466,15 +872,59 @@ def write_assembly_outputs(
         render_missing_shots_md(missing_shots, story_slug=edit_plan.get("story")),
     )
 
-    ffmpeg_available = shutil.which("ffmpeg") is not None
+    preview_path: Path | None = None
+    preview_status = "not_rendered"
+    preview_error: str | None = None
+    preview_info: dict[str, Any] = {
+        "preview_width": None,
+        "preview_height": None,
+        "preview_frames": None,
+        "preview_expected_frames": int(edit_plan.get("total_frames") or 0),
+        "preview_frame_check": None,
+        "preview_audio": False,
+        "preview_audio_verified": False,
+    }
+    ffmpeg_exe = ffmpeg if ffmpeg is not None else find_ffmpeg()
+    if not render_preview:
+        preview_status = "skipped:disabled"
+    elif ffmpeg_exe is None:
+        preview_status = "skipped:ffmpeg_unavailable"
+    elif media_dir is None:
+        preview_status = "skipped:media_dir_unavailable"
+    elif int(edit_plan.get("total_frames") or 0) <= 0:
+        preview_status = "skipped:empty_timeline"
+    else:
+        width, height = preview_size
+        try:
+            preview_info = render_preview_mp4(
+                edit_plan,
+                media_dir=Path(media_dir),
+                output_path=output_dir / "preview.mp4",
+                narration_path=narration_path,
+                width=int(width),
+                height=int(height),
+                ffmpeg=ffmpeg_exe,
+            )
+            preview_path = preview_info["preview_path"]
+            preview_status = str(preview_info["preview_status"])
+        except PreviewRenderError as exc:
+            preview_status = "failed"
+            preview_error = str(exc)
+            try:
+                (output_dir / "preview.mp4").unlink(missing_ok=True)
+            except OSError:
+                pass
+
     return {
         "version": f"v{version}",
         "edit_plan_path": plan_path,
         "edl_path": edl_path,
         "srt_path": srt_path,
         "missing_shots_path": missing_path,
-        "preview_path": None,
-        "preview_status": "not_rendered" if ffmpeg_available else "skipped:ffmpeg_unavailable",
+        "preview_path": preview_path,
+        "preview_status": preview_status,
+        "preview_error": preview_error,
+        **preview_info,
     }
 
 
@@ -487,6 +937,10 @@ def assemble_story(
     assets: list[dict[str, Any]],
     fps: int = 30,
     narration_path: str | None = None,
+    strict_media: bool = False,
+    render_preview: bool = True,
+    preview_size: tuple[int, int] = (640, 360),
+    ffmpeg: str | None = None,
 ) -> dict[str, Any]:
     """Build and write rough-cut assembly artifacts under ``stories/<slug>/assembly/``."""
     edit_plan, missing_shots = build_edit_plan(
@@ -496,7 +950,15 @@ def assemble_story(
         fps=fps,
         story_slug=slug,
         narration_path=narration_path,
+        strict_media=strict_media,
     )
+    schema_path = config.data_dir / "schemas" / "edit_plan.v1.json"
+    try:
+        validate_with_schema(edit_plan, schema_path)
+    except SchemaValidationError as exc:
+        raise AssemblyError(
+            f"Edit plan failed edit_plan.v1.json validation: {'; '.join(exc.errors or [str(exc)])}"
+        ) from exc
     out_dir = config.data_dir / "stories" / slug / "assembly"
     outputs = write_assembly_outputs(
         out_dir,
@@ -504,5 +966,10 @@ def assemble_story(
         transcript=transcript,
         missing_shots=missing_shots,
         title=slug.upper().replace("-", "_"),
+        media_dir=config.media_dir,
+        narration_path=narration_path,
+        render_preview=render_preview,
+        preview_size=preview_size,
+        ffmpeg=ffmpeg,
     )
     return {"edit_plan": edit_plan, "missing_shots": missing_shots, "outputs": outputs}

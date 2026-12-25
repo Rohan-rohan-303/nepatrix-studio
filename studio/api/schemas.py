@@ -145,3 +145,19 @@ class ResultRejectRequest(APIModel):
 
 class ClaimUpdateRequest(APIModel):
     verified: bool
+
+
+class AssemblyBuildRequest(APIModel):
+    fps: int = Field(30, ge=1)
+    narration_path: str | None = None
+    transcript: dict[str, Any] | None = None
+    shotlist: dict[str, Any] | None = None
+    assets: list[dict[str, Any]] | None = None
+    strict_media: bool = False
+    render_preview: bool = True
+    preview_width: int = Field(640, ge=16, le=3840)
+    preview_height: int = Field(360, ge=16, le=3840)
+
+
+class TranscriptSaveRequest(APIModel):
+    transcript: dict[str, Any]

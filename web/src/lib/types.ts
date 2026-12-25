@@ -216,3 +216,122 @@ export interface JobCreateInput {
   params?: Record<string, unknown>;
   output_schema?: string | null;
 }
+
+export interface TranscriptSegment {
+  id?: string;
+  start: number;
+  end: number;
+  text: string;
+  speaker?: string | null;
+  corrected?: boolean;
+}
+
+export interface TranscriptDoc {
+  language?: string;
+  segments: TranscriptSegment[];
+}
+
+export interface ShotlistDoc {
+  shots: Record<string, unknown>[];
+}
+
+export interface EditPlanClip {
+  id: string;
+  segment_id: string;
+  shot_id: string | null;
+  source: string | null;
+  status: 'ready' | 'missing';
+  kind?: 'own' | 'library' | 'stock' | 'ai' | null;
+  src_in: number;
+  src_out: number;
+  rec_in: number;
+  rec_out: number;
+  duration_frames: number;
+  description: string;
+}
+
+export interface EditPlan {
+  schema: 'edit_plan.v1';
+  story: string | null;
+  fps: number;
+  out_exclusive: boolean;
+  narration: string | null;
+  total_frames: number;
+  duration_seconds: number;
+  created_at: string;
+  missing_count: number;
+  clips: EditPlanClip[];
+}
+
+export interface AssemblyMissingShot {
+  segment_id: string | null;
+  shot_id: string | null;
+  rec_in: number;
+  rec_out: number;
+  duration_frames: number;
+  reason: string;
+  text: string;
+}
+
+export interface AssemblyOutputsFlags {
+  edit_plan: boolean;
+  edl: boolean;
+  srt: boolean;
+  missing_shots: boolean;
+  preview: boolean;
+}
+
+export interface AssemblyState {
+  slug: string;
+  transcript_version: string | null;
+  transcript: TranscriptDoc | null;
+  shotlist_version: string | null;
+  shotlist: ShotlistDoc | null;
+  edit_plan_version: string | null;
+  edit_plan: EditPlan | null;
+  missing_shots: AssemblyMissingShot[];
+  outputs: AssemblyOutputsFlags;
+  preview_available: boolean;
+  fps_options: number[];
+}
+
+export interface AssemblyBuildOutputs {
+  version: string;
+  edit_plan: string | null;
+  edl: string | null;
+  srt: string | null;
+  missing_shots: string | null;
+  preview: string | null;
+  preview_status: string;
+  preview_error: string | null;
+  preview_width: number | null;
+  preview_height: number | null;
+  preview_frames: number | null;
+  preview_expected_frames: number | null;
+  preview_frame_check: string | null;
+  preview_audio: boolean;
+  preview_audio_verified: boolean;
+}
+
+export interface AssemblyBuildResponse {
+  slug: string;
+  version: string;
+  edit_plan: EditPlan;
+  missing_shots: AssemblyMissingShot[];
+  outputs: AssemblyBuildOutputs;
+  preview_available: boolean;
+  transcript_version: string | null;
+  shotlist_version: string | null;
+}
+
+export interface AssemblyBuildPayload {
+  fps?: number;
+  narration_path?: string | null;
+  transcript?: TranscriptDoc;
+  shotlist?: ShotlistDoc;
+  assets?: Record<string, unknown>[];
+  strict_media?: boolean;
+  render_preview?: boolean;
+  preview_width?: number;
+  preview_height?: number;
+}

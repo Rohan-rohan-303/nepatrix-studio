@@ -15,6 +15,8 @@ export const SSE_EVENT_TYPES = [
   'result.accepted',
   'result.rejected',
   'result.claims_updated',
+  'assembly.built',
+  'story.transcript_updated',
   'storage.push',
   'storage.pull',
   'storage.offload',
@@ -42,6 +44,10 @@ export function describeEvent(type: string, data: Record<string, unknown>): stri
       return `Sources updated for ${String(data.slug ?? '')}`;
     case 'story.facts_updated':
       return `Facts updated for ${String(data.slug ?? '')}`;
+    case 'story.transcript_updated':
+      return `Transcript ${String(data.version ?? '')} saved for ${String(data.slug ?? '')}`;
+    case 'assembly.built':
+      return `Assembly ${String(data.version ?? '')} built for ${String(data.slug ?? '')}`;
     case 'job.created':
       return `Job created: ${String(data.type ?? '')} (${String(data.id ?? '')})`;
     case 'job.claimed':

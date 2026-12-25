@@ -22,6 +22,12 @@ describe('SSE event descriptions', () => {
     expect(describeEvent('storage.offload', { ok: false, error: 'pinned' })).toContain('pinned');
     expect(describeEvent('sync.completed', { entries: 3, results: 2 })).toContain('3 assets, 2 results');
     expect(describeEvent('sync.failed', { error: 'dirty tree' })).toContain('dirty tree');
+    expect(
+      describeEvent('story.transcript_updated', { slug: 'momo', version: 'v2' })
+    ).toContain('Transcript v2 saved for momo');
+    expect(
+      describeEvent('assembly.built', { slug: 'momo', version: 'v3' })
+    ).toContain('Assembly v3 built for momo');
     expect(describeEvent('something.else', {})).toBe('Event: something.else');
   });
 });

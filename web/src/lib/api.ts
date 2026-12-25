@@ -1,4 +1,7 @@
 import type {
+  AssemblyBuildPayload,
+  AssemblyBuildResponse,
+  AssemblyState,
   Job,
   JobCreateInput,
   JobDetail,
@@ -13,7 +16,8 @@ import type {
   Story,
   StoryCreateInput,
   StoryPatch,
-  StoryStatus
+  StoryStatus,
+  TranscriptDoc
 } from './types';
 
 export class ApiError extends Error {
@@ -247,3 +251,27 @@ export const setClaimVerified = (jobId: string, claimId: string, verified: boole
       body: JSON.stringify({ verified })
     }
   );
+
+export const getAssembly = (slug: string) =>
+  request<AssemblyState>(`/api/assembly/${enc(slug)}`);
+
+export const buildAssembly = (slug: string, payload: AssemblyBuildPayload) =>
+  request<AssemblyBuildResponse>(`/api/assembly/${enc(slug)}/build`, {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+
+export const saveAssemblyTranscript = (slug: string, transcript: TranscriptDoc) =>
+  request<{ version: string; transcript: TranscriptDoc }>(
+    `/api/assembly/${enc(slug)}/transcript`,
+    {
+      method: 'PUT',
+      body: JSON.stringify({ transcript })
+    }
+  );
+
+export const assemblyPreviewUrl = (slug: string, version = '') =>
+  `/api/assembly/${enc(slug)}/preview.mp4${version ? `?v=${enc(version)}` : ''}`;
+
+export const assemblyExportUrl = (slug: string, fmt: 'edl' | 'srt' | 'fcpxml') =>
+  `/api/assembly/${enc(slug)}/export?fmt=${fmt}`;

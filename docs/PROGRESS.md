@@ -291,3 +291,35 @@
 - T2.2 Kaggle notebook uses a placeholder transcription handler; live Kaggle/HF execution was not run.
 - T3.1 preview rendering and decode-based frame verification require `ffmpeg`/`ffprobe` (not installed); Assembly API/UI endpoints are not wired yet.
 - No paid services, model calls, publishing, or token commits.
+
+
+## 2026-12-26 — Remaining limitations closed (claims, real ASR handler, Assembly preview/API/UI)
+
+**Built**
+- T2.1 unverified factual claim tagging (§7.4 step 5):
+  - `nepatrix-data`: optional `uncertain[]` in `script.v1.json`; optional `claims[]` (`id`, `text`, `status: unverified|verified`, optional `verified_at`) in `result.v1.json`; validator path/tests extended.
+  - `studio/jobs/claims.py`: extracts explicit `output.uncertain`/`output.claims` plus script sentences not present in story `facts.md`; deterministic `claim_<sha1(normalized)[:10]>` IDs; recomputes on submit/import/editable accept while preserving `verified` status for unchanged claim text.
+  - API `POST /api/results/{job_id}/claims/{claim_id}` with `{ "verified": true|false }`; returns updated result, commits result file, publishes `result.claims_updated`.
+  - Jobs UI shows a Factual claims panel with unverified count and per-claim check/uncheck action; frontend API/types/SSE types updated.
+- T2.2 real Whisper transcription handler:
+  - `runner/nepatrix_runner/whisper.py`: lazy `load_whisper_model` (optional `faster-whisper` dependency, no import at package load) and `transcribe_audio` converting segments to `transcript.v1` shape with rounded timings, deterministic `seg_###` IDs, language/initial_prompt support, and invalid-timing rejection.
+  - Kaggle notebook now installs `faster-whisper`, lazily loads `large-v3` on GPU, downloads narration via `runner.fetch_input`, optionally passes script text as `initial_prompt`, and submits/fails `asr.transcribe` jobs with `transcript.v1` validation.
+  - `nepatrix-data`: added `schemas/transcript.v1.json` and path mapping; default output schema for `asr.transcribe` jobs is now `schemas/transcript.v1.json`.
+- T3.1 Assembly completion:
+  - `studio/workers/assembly.py`: `find_ffmpeg` (env override → PATH → optional `imageio-ffmpeg` fallback); `render_preview_mp4` renders exact-frame clips with black fallback for missing shots/gaps, scales/pads to preview size, muxes narration WAV, and verifies decoded video frame count plus decodable audio (`verify_preview_frames`, `verify_preview_audio`); rejects media/narration path traversal or absolute paths; writes `preview.mp4` alongside versioned plan/EDL/SRT/missing list.
+  - Added `shotlist.v1` and `edit_plan.v1` schemas + data-validator mappings/fixtures; edit plan clips preserve shot `kind` (own/library/stock/ai) for UI colouring.
+  - Assembly FastAPI router: `GET /api/assembly/{slug}`, `POST /api/assembly/{slug}/build`, `PUT /api/assembly/{slug}/transcript` (immutable `transcript.vN.json` versions), `GET /api/assembly/{slug}/preview.mp4`, `GET /api/assembly/{slug}/export?fmt=edl|srt`; `fmt=fcpxml` returns 501 explaining the design's deferred status. Build loads latest transcript/shotlist and manifest assets when not supplied inline, commits outputs, and publishes SSE `assembly.built` / `story.transcript_updated`.
+  - SvelteKit story workspace adds the Assembly tab (`AssemblyPanel.svelte`): loads state, edits corrected Nepali transcript segments, saves transcript versions, edits shot list JSON/narration/fps, builds preview, displays transcript-aligned colour-coded timeline and missing-shot list, plays verified preview, and exports EDL/SRT (FCPXML disabled as later).
+  - CI workflow installs `ffmpeg` for decode tests; local tests use `imageio-ffmpeg`'s binary fallback.
+
+**Tests**
+- `nepatrix-data`: `python -m pytest -q` → `98 passed`; `python scripts/validate_json.py` → all mapped JSON valid.
+- `nepatrix-studio`: `python -m pytest -q` → `151 passed` (includes claims, Whisper helper with fake model, real ffmpeg preview render/mux/decode verification, traversal rejection, Assembly API/export/transcript-version tests).
+- `web`: `npm run check` → `0 errors and 0 warnings`; `npm test` → `13 passed` files / `61 passed` tests; `npm run build` → success.
+
+**Decisions / limitations**
+- `timeline.fcpxml` remains explicitly deferred per §14.3 ("later"); the UI shows a disabled FCPXML button and endpoint returns 501.
+- Preview rendering falls back to `imageio-ffmpeg` when `ffmpeg` is not on PATH (as on this machine); `ffprobe` is still not installed locally, so manifest media metadata stays `null` until `ffprobe` is available.
+- No live Kaggle GPU/Whisper model run was executed (no model calls/downloads or HF pushes); handler behavior is unit-tested with fake models. Live `faster-whisper` installation remains an external Kaggle requirement.
+- Assembly previews are committed as binary files to the local data repo because file-first commits include build outputs.
+- No paid services, model calls, publishing, or token commits.

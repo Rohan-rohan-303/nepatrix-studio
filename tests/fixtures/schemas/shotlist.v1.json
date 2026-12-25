@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:nepatrix:schema:shotlist.v1",
+  "title": "Nepatrix shotlist v1",
+  "description": "Versioned shot list stored at stories/<slug>/shotlist.vN.json.",
+  "type": "object",
+  "required": [
+    "shots"
+  ],
+  "properties": {
+    "shots": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+          },
+          "beat_ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "segment_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "own",
+              "library",
+              "stock",
+              "ai"
+            ]
+          },
+          "asset": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "asset_ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ai_label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "src_start": {
+            "type": "number",
+            "minimum": 0
+          },
+          "src_end": {
+            "type": "number",
+            "minimum": 0
+          },
+          "in_frame": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "out_frame": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

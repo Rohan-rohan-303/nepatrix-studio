@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -9,17 +10,22 @@ from studio.workers.assembly import (
     DuplicateIdError,
     InvalidRangeError,
     MissingMediaError,
+    PreviewRenderError,
+    PreviewVerificationError,
     UnsupportedTimebaseError,
     assemble_story,
     build_edit_plan,
     check_timebase,
+    find_ffmpeg,
     frame_to_seconds,
     frame_to_timecode,
     render_edl,
     render_missing_shots_md,
+    render_preview_mp4,
     render_srt,
     seconds_to_frame,
     seconds_to_srt_timestamp,
+    verify_preview_frames,
     write_assembly_outputs,
 )
 
@@ -182,7 +188,7 @@ def test_render_edl_srt_and_versioned_outputs(tmp_path: Path, workspace, monkeyp
     assert "1\n00:00:00,000 --> 00:00:02,000\nनमस्ते काठमाडौँ!" in srt
     assert "2\n00:00:02,000 --> 00:00:05,500\nआजको कथा ममो पसलको हो।" in srt
 
-    monkeypatch.setattr("studio.workers.assembly.shutil.which", lambda _cmd: None)
+    monkeypatch.setattr("studio.workers.assembly.find_ffmpeg", lambda: None)
     out1 = write_assembly_outputs(tmp_path / "asm", plan, transcript=transcript, missing_shots=missing)
     out2 = write_assembly_outputs(tmp_path / "asm", plan, transcript=transcript, missing_shots=missing)
     assert out1["version"] == "v1"
@@ -198,7 +204,198 @@ def test_render_edl_srt_and_versioned_outputs(tmp_path: Path, workspace, monkeyp
         transcript=transcript,
         shotlist=_sample_shotlist(),
         assets=_sample_assets(),
+        render_preview=False,
     )
     assert res["outputs"]["edl_path"].is_file()
     assert res["outputs"]["srt_path"].is_file()
     assert res["outputs"]["missing_shots_path"].is_file()
+    assert res["outputs"]["preview_status"] == "skipped:disabled"
+
+
+def _generate_clip(path: Path, color: str, *, fps: int = 30, duration: float = 1.5) -> None:
+    ffmpeg = find_ffmpeg()
+    if not ffmpeg:
+        pytest.skip("ffmpeg is unavailable on this host")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        [
+            ffmpeg,
+            "-y",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            f"color=c={color}:s=320x180:r={fps}:d={duration}",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+            str(path),
+        ],
+        check=True,
+        capture_output=True,
+        timeout=60,
+    )
+
+
+def _generate_wav(path: Path, *, duration: float = 2.5) -> None:
+    ffmpeg = find_ffmpeg()
+    if not ffmpeg:
+        pytest.skip("ffmpeg is unavailable on this host")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        [
+            ffmpeg,
+            "-y",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            f"sine=frequency=440:sample_rate=44100:duration={duration}",
+            "-c:a",
+            "pcm_s16le",
+            str(path),
+        ],
+        check=True,
+        capture_output=True,
+        timeout=60,
+    )
+
+
+def test_preview_renders_narration_and_verifies_decoded_frames(tmp_path: Path, workspace):
+    _generate_clip(workspace.media / "broll" / "red.mp4", "red")
+    _generate_clip(workspace.media / "broll" / "blue.mp4", "blue")
+    _generate_wav(workspace.media / "audio" / "narration.wav")
+    transcript = {
+        "language": "ne",
+        "segments": [
+            {"id": "s1", "start": 0.0, "end": 1.0, "text": "पहिलो वाक्य।"},
+            {"id": "s2", "start": 1.0, "end": 2.0, "text": "दोस्रो वाक्य।"},
+        ],
+    }
+    shotlist = {
+        "shots": [
+            {
+                "id": "sh1",
+                "segment_id": "s1",
+                "asset": "broll/red.mp4",
+                "in_frame": 0,
+                "kind": "own",
+                "description": "Red slate",
+            },
+            {
+                "id": "sh2",
+                "segment_id": "s2",
+                "asset": "broll/blue.mp4",
+                "in_frame": 0,
+                "kind": "stock",
+                "description": "Blue slate",
+            },
+        ]
+    }
+    assets = [
+        {"path": "broll/red.mp4", "fps": 30, "r_frame_rate": "30/1", "avg_frame_rate": "30/1", "vfr": False},
+        {"path": "broll/blue.mp4", "fps": 30, "r_frame_rate": "30/1", "avg_frame_rate": "30/1", "vfr": False},
+    ]
+    res = assemble_story(
+        workspace.config,
+        "momo-ad",
+        transcript=transcript,
+        shotlist=shotlist,
+        assets=assets,
+        fps=30,
+        narration_path="audio/narration.wav",
+        preview_size=(160, 90),
+    )
+    outputs = res["outputs"]
+    preview = outputs["preview_path"]
+    assert outputs["preview_status"] == "rendered"
+    assert preview is not None and preview.is_file()
+    assert outputs["preview_frames"] == 60
+    assert outputs["preview_expected_frames"] == 60
+    assert outputs["preview_frame_check"] == "ok"
+    assert outputs["preview_audio"] is True
+    assert outputs["preview_audio_verified"] is True
+    assert [clip["kind"] for clip in res["edit_plan"]["clips"]] == ["own", "stock"]
+
+    # The verification helper decodes the final MP4 and rejects wrong expectations.
+    assert (
+        verify_preview_frames(
+            preview, expected_frames=60, width=160, height=90
+        )
+        == 60
+    )
+    with pytest.raises(PreviewVerificationError, match="expects 59"):
+        verify_preview_frames(
+            preview, expected_frames=59, width=160, height=90
+        )
+
+
+def test_preview_black_fallback_for_missing_shots(workspace):
+    _generate_wav(workspace.media / "audio" / "narration.wav", duration=1.0)
+    transcript = {
+        "segments": [{"id": "s1", "start": 0.0, "end": 1.0, "text": "कथा।"}]
+    }
+    res = assemble_story(
+        workspace.config,
+        "momo-ad",
+        transcript=transcript,
+        shotlist={"shots": []},
+        assets=[],
+        fps=30,
+        narration_path="audio/narration.wav",
+        preview_size=(160, 90),
+    )
+    outputs = res["outputs"]
+    assert outputs["preview_status"] == "rendered"
+    assert outputs["preview_frames"] == 30
+    assert outputs["preview_audio_verified"] is True
+    assert res["edit_plan"]["clips"][0]["status"] == "missing"
+    assert res["edit_plan"]["clips"][0]["kind"] is None
+
+
+@pytest.mark.parametrize(
+    ("narration", "source", "match"),
+    [
+        ("../secret.wav", "broll/red.mp4", "must not contain"),
+        ("/etc/passwd", "broll/red.mp4", "must be relative"),
+        (None, "../secret.mp4", "must not contain"),
+        (None, "C:/secret.mp4", "must be relative"),
+    ],
+)
+def test_preview_rejects_media_paths_escaping_media_dir(
+    tmp_path: Path, narration, source, match
+):
+    media = tmp_path / "media"
+    media.mkdir()
+    (tmp_path / "secret.wav").write_bytes(b"not audio")
+    plan = {
+        "fps": 30,
+        "total_frames": 30,
+        "narration": narration,
+        "clips": [
+            {
+                "id": "clip_001",
+                "rec_in": 0,
+                "rec_out": 30,
+                "duration_frames": 30,
+                "status": "ready",
+                "source": source,
+                "src_in": 0,
+            }
+        ],
+    }
+    with pytest.raises(PreviewRenderError, match=match):
+        render_preview_mp4(
+            plan,
+            media_dir=media,
+            output_path=tmp_path / "out" / "preview.mp4",
+            narration_path=narration,
+            width=160,
+            height=90,
+            ffmpeg="ffmpeg",
+        )

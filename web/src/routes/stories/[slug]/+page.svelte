@@ -1,6 +1,7 @@
 <script lang="ts">
   import { invalidateAll } from '$app/navigation';
   import { seriesStyle } from '$lib/board';
+  import AssemblyPanel from '$lib/components/AssemblyPanel.svelte';
   import ScriptsPanel from '$lib/components/ScriptsPanel.svelte';
   import SourcesPanel from '$lib/components/SourcesPanel.svelte';
   import StorageBar from '$lib/components/StorageBar.svelte';
@@ -9,11 +10,12 @@
 
   export let data: PageData;
 
-  type TabId = 'overview' | 'sources' | 'scripts';
+  type TabId = 'overview' | 'sources' | 'scripts' | 'assembly';
   const tabs: { id: TabId; label: string }[] = [
     { id: 'overview', label: 'Overview' },
     { id: 'sources', label: 'Sources & Facts' },
-    { id: 'scripts', label: 'Scripts' }
+    { id: 'scripts', label: 'Scripts' },
+    { id: 'assembly', label: 'Assembly' }
   ];
 
   let tab: TabId = 'overview';
@@ -63,7 +65,9 @@
     <StoryOverview story={data.story} on:changed={reload} />
   {:else if tab === 'sources'}
     <SourcesPanel slug={data.slug} sources={data.sources} facts={data.facts} on:changed={reload} />
-  {:else}
+  {:else if tab === 'scripts'}
     <ScriptsPanel slug={data.slug} scripts={data.scripts} on:changed={reload} />
+  {:else}
+    <AssemblyPanel slug={data.slug} />
   {/if}
 </div>

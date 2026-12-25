@@ -11,7 +11,7 @@ from ..core.config import Config, ConfigError
 from ..core.index import IndexBuildError
 from ..core.schemas import SchemaValidationError
 from .deps import AppState, HFClientFactory
-from .routers import events, jobs, scripts, sources, storage, stories, sync
+from .routers import assembly, events, jobs, scripts, sources, storage, stories, sync
 
 
 def create_app(
@@ -46,6 +46,7 @@ def create_app(
     app.include_router(scripts.router)
     app.include_router(sources.router)
     app.include_router(jobs.router)
+    app.include_router(assembly.router)
     app.include_router(storage.router)
     app.include_router(sync.router)
     app.include_router(events.router)

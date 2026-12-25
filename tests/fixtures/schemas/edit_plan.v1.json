@@ -1,0 +1,151 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:nepatrix:schema:edit_plan.v1",
+  "title": "Nepatrix edit plan v1",
+  "description": "Frame-accurate rough-cut plan stored at stories/<slug>/assembly/edit_plan.vN.json.",
+  "type": "object",
+  "required": [
+    "schema",
+    "story",
+    "fps",
+    "out_exclusive",
+    "narration",
+    "total_frames",
+    "duration_seconds",
+    "created_at",
+    "clips",
+    "missing_count"
+  ],
+  "properties": {
+    "schema": {
+      "const": "edit_plan.v1"
+    },
+    "story": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "fps": {
+      "type": "integer",
+      "enum": [
+        24,
+        25,
+        30,
+        50,
+        60
+      ]
+    },
+    "out_exclusive": {
+      "const": true
+    },
+    "narration": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "total_frames": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "duration_seconds": {
+      "type": "number",
+      "minimum": 0
+    },
+    "created_at": {
+      "type": "string",
+      "minLength": 1
+    },
+    "missing_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "clips": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "segment_id",
+          "shot_id",
+          "source",
+          "status",
+          "src_in",
+          "src_out",
+          "rec_in",
+          "rec_out",
+          "duration_frames",
+          "description"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "segment_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "shot_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "missing"
+            ]
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "own",
+              "library",
+              "stock",
+              "ai",
+              null
+            ]
+          },
+          "src_in": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "src_out": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "rec_in": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "rec_out": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "duration_frames": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "description": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}
